@@ -30,7 +30,8 @@ export class BuildMonitor {
 
     constructor(
         private client: AppStoreConnectClient,
-        private onBuildUpdate?: () => void
+        private onBuildUpdate?: () => void,
+        private onSuccess?: (runId: string, label: string) => void
     ) { }
 
     get activeCount(): number { return this.trackedBuilds.size; }
@@ -84,6 +85,8 @@ export class BuildMonitor {
      */
     stop(): void {
         this.monitoring = false;
+        clearTimeout(this.hintTimer);
+        this.hintTimer = undefined;
         if (this.pollingInterval) {
             clearInterval(this.pollingInterval);
             this.pollingInterval = null;
@@ -114,6 +117,23 @@ export class BuildMonitor {
 
         this.updatePollingInterval();
         this.onBuildUpdate?.();
+    }
+
+    private hintTimer?: NodeJS.Timeout;
+    private nextHint = 0;
+    private readonly sessionStart = Date.now();
+
+    // Coalesce relay bursts and preserve a trailing update if a poll is in flight.
+    refreshFromWebhook(): void {
+        if (!this.monitoring || this.disposed || this.hintTimer) { return; }
+        this.hintTimer = setTimeout(() => {
+            this.hintTimer = undefined;
+            if (this.pollInFlight) { this.refreshFromWebhook(); return; }
+            this.nextHint = Date.now() + 5000;
+            void this.pollBuilds().then(() => {
+                if (!this.disposed) { this.onBuildUpdate?.(); }
+            });
+        }, Math.max(750, this.nextHint - Date.now()));
     }
 
     private async pollBuilds(): Promise<void> {
@@ -274,6 +294,14 @@ export class BuildMonitor {
                 const progress = build?.attributes?.executionProgress?.toUpperCase() || '';
                 const id = build?.id;
 
+                // Catch runs that finished between polls without replaying historical builds.
+                if (id && progress === 'COMPLETE' && !this.trackedBuilds.has(id) && !this.completedBuilds.has(id)
+                    && Date.parse(build.attributes.finishedDate) >= this.sessionStart) {
+                    this.completedBuilds.add(id);
+                    this.notifyBuildComplete(id, `Build #${build.attributes.number ?? id}`, build.attributes.completionStatus || '');
+                    this.onBuildUpdate?.();
+                }
+
                 // Track builds that are in progress
                 if (id && (progress === 'PENDING' || progress === 'RUNNING')) {
                     if (!this.trackedBuilds.has(id) && !this.completedBuilds.has(id)) {
@@ -309,6 +337,7 @@ export class BuildMonitor {
         const normalizedState = state.toUpperCase();
 
         if (normalizedState === 'SUCCEEDED' || normalizedState === 'SUCCESS') {
+            this.onSuccess?.(buildId, workflowName);
             vscode.window.showInformationMessage(
                 `✅ Build completed: ${workflowName}`,
                 'View Builds'

@@ -51,15 +51,19 @@ export async function showTestFlightStatus(client: AppStoreConnectClient, runId:
     { placeHolder: 'TestFlight states reported by App Store Connect' });
 }
 
-/** Poll tracked runs until explicitly stopped. Empty results remain eligible for later uploads. */
+/** Poll tracked runs for up to six hours. Allow 30 minutes for a linked upload to appear. */
 export class TestFlightMonitor implements vscode.Disposable {
-    private runs = new Map<string, { label: string; states: Map<string, string> }>();
+    private runs = new Map<string, { label: string; started: number; states: Map<string, string> }>();
     private timer?: NodeJS.Timeout;
     private running = false;
     private disposed = false;
     constructor(private client: AppStoreConnectClient, private notify: (message: string) => void = message => { void vscode.window.showInformationMessage(message); }) {}
     track(runId: string, label: string): void {
-        if (!this.runs.has(runId)) { this.runs.set(runId, { label, states: new Map() }); }
+        if (this.disposed || this.runs.has(runId)) { return; }
+        const oldest = this.runs.keys().next().value;
+        if (this.runs.size >= 10 && oldest) { this.runs.delete(oldest); }
+        this.runs.set(runId, { label, started: Date.now(), states: new Map() });
+        if (this.timer) { void this.poll(); }
     }
     start(intervalMs = 60_000): void {
         if (this.timer || this.disposed) { return; }
@@ -71,6 +75,10 @@ export class TestFlightMonitor implements vscode.Disposable {
         this.running = true;
         try {
             for (const [id, run] of this.runs) {
+                if (Date.now() - run.started > (run.states.size ? 360 : 30) * 60_000) {
+                    this.runs.delete(id);
+                    continue;
+                }
                 try {
                     const statuses = await getTestFlightStatus(this.client, id);
                     if (this.disposed) { return; }
@@ -78,7 +86,7 @@ export class TestFlightMonitor implements vscode.Disposable {
                         const state = JSON.stringify([status.processing, status.internal, status.external, status.expired]);
                         const previous = run.states.get(status.id);
                         run.states.set(status.id, state);
-                        if (previous && previous !== state) { this.notify(`${run.label}: ${formatTestFlightStatus(status)}`); }
+                        if (previous !== state && (previous || status.processing !== 'PROCESSING')) { this.notify(`${run.label}: ${formatTestFlightStatus(status)}`); }
                     }
                 } catch (error) { logger.warn(`TestFlight status unavailable for ${id}: ${error}`); }
             }
