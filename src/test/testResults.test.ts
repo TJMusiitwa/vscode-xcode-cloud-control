@@ -89,3 +89,28 @@ suite('BuildActionNode (TEST type)', () => {
         assert.strictEqual(node.contextValue, 'buildActionTest');
     });
 });
+
+suite('Build summaries and destinations', () => {
+    test('shows issue counts from the API', () => {
+        const { BuildRunNode } = require('../lib/views/UnifiedWorkflowTree');
+        const node = new BuildRunNode('b', 'w', 3, 'COMPLETE', 'FAILED', undefined, undefined, undefined, {
+            branch: 'main', commit: { commitSha: '123456789' }, issueCounts: { errors: 2, warnings: 3, testFailures: 4 }
+        });
+        assert.match(String(node.description), /2 errors, 3 warnings, 4 test failures/);
+        assert.match(String(node.description), /main/);
+    });
+
+    test('exposes device destinations as children', async () => {
+        const { UnifiedWorkflowTreeDataProvider } = require('../lib/views/UnifiedWorkflowTree');
+        const provider = new UnifiedWorkflowTreeDataProvider({
+            getTestResults: async () => ({ data: [{ id: 't', attributes: { name: 'test', status: 'MIXED', destinationTestResults: [{ deviceName: 'iPhone', osVersion: '18', status: 'FAILURE', duration: 2 }] } }] }),
+            getIssues: async () => ({ data: [] })
+        });
+        const action = new BuildActionNode('a', 'b', 'Test', 'TEST', 'COMPLETE', 'FAILED');
+        const [result] = await provider.getChildren(action);
+        assert.strictEqual(result.status, 'mixed');
+        const [device] = await provider.getChildren(result);
+        assert.strictEqual(device.status, 'failed');
+        assert.strictEqual(device.duration, 2);
+    });
+});

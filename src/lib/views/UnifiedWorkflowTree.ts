@@ -9,6 +9,9 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
 
     // Sort order: 'desc' = newest first (default), 'asc' = oldest first
     private _sortOrder: 'asc' | 'desc' = 'desc';
+    private branchFilter?: string;
+
+    setBranchFilter(branch?: string): void { this.branchFilter = branch?.trim() || undefined; this.refresh(); }
 
     constructor(private client: AppStoreConnectClient) { }
 
@@ -51,7 +54,9 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 return await this.getBuildActionChildren(element);
             }
 
-            // Test result node: no children (leaf)
+            if (element.nodeType === 'testResult') { return element.destinations; }
+
+            // Other nodes are leaves
             return [];
         } catch (err: any) {
             vscode.window.showErrorMessage(`Failed to load tree data: ${err?.message || String(err)}`);
@@ -137,7 +142,8 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 attrs.completionStatus || '',
                 attrs.startedDate,
                 attrs.finishedDate,
-                workflow.appId
+                workflow.appId,
+                { branch: run._sourceBranchName || run.relationships?.sourceBranchOrTag?.data?.attributes?.name, commit: attrs.sourceCommit, issueCounts: attrs.issueCounts, startReason: attrs.startReason, cancelReason: attrs.cancelReason }
             );
         });
 
@@ -148,7 +154,7 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
             return this._sortOrder === 'desc' ? numB - numA : numA - numB;
         });
 
-        return nodes;
+        return this.branchFilter ? nodes.filter((node: BuildRunNode) => node.details?.branch === this.branchFilter) : nodes;
     }
 
     private async getBuildActions(buildRun: BuildRunNode): Promise<BuildActionNode[]> {
@@ -200,12 +206,14 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
             const attrs = result?.attributes || {};
 
             // Map API status to our status type
-            let status: 'passed' | 'failed' | 'skipped' | 'expectedFailure' | 'unknown' = 'unknown';
+            let status: 'passed' | 'failed' | 'skipped' | 'expectedFailure' | 'mixed' | 'unknown' = 'unknown';
             const apiStatus = (attrs.status || '').toUpperCase();
             if (apiStatus === 'SUCCESS' || apiStatus === 'PASSED') {
                 status = 'passed';
             } else if (apiStatus === 'FAILURE' || apiStatus === 'FAILED') {
                 status = 'failed';
+            } else if (apiStatus === 'MIXED') {
+                status = 'mixed';
             } else if (apiStatus === 'SKIPPED') {
                 status = 'skipped';
             } else if (apiStatus === 'EXPECTED_FAILURE') {
@@ -217,9 +225,14 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 attrs.className || '',
                 attrs.name || attrs.className || 'Unknown Test',
                 status,
-                attrs.duration,
-                attrs.destinationDisplayName,
-                attrs.message
+                undefined,
+                undefined,
+                attrs.message,
+                (attrs.destinationTestResults || []).map((destination: any, index: number) => {
+                    const value = String(destination.status || '').toUpperCase();
+                    const mapped = value === 'SUCCESS' ? 'passed' : value === 'FAILURE' ? 'failed' : value === 'SKIPPED' ? 'skipped' : value === 'EXPECTED_FAILURE' ? 'expectedFailure' : value === 'MIXED' ? 'mixed' : 'unknown';
+                    return new TestResultNode(`${result.id}-${destination.uuid || index}`, attrs.className || '', [destination.deviceName, destination.osVersion].filter(Boolean).join(' • ') || 'Destination', mapped, destination.duration, destination.deviceName);
+                })
             );
         });
     }

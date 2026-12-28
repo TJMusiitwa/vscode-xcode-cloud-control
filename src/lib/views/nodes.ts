@@ -45,19 +45,23 @@ export class BuildRunNode extends vscode.TreeItem {
         public readonly completionStatus: string,
         public readonly startedDate?: string,
         public readonly finishedDate?: string,
-        public readonly appId?: string
+        public readonly appId?: string,
+        public readonly details?: { branch?: string; commit?: any; issueCounts?: any; startReason?: string; cancelReason?: string }
     ) {
         super(`#${runNumber}`, vscode.TreeItemCollapsibleState.Collapsed);
 
         const isActive = ['PENDING', 'RUNNING'].includes(executionProgress.toUpperCase());
         this.contextValue = isActive ? 'buildRunActive' : 'buildRunComplete';
-        this.description = formatStatus(this.executionProgress, this.completionStatus);
+        this.description = [formatStatus(this.executionProgress, this.completionStatus), details?.branch, details?.commit?.commitSha?.slice(0, 7), details?.issueCounts ? `${details.issueCounts.errors || 0} errors, ${details.issueCounts.warnings || 0} warnings, ${details.issueCounts.testFailures || 0} test failures` : undefined].filter(Boolean).join(' • ');
         this.iconPath = getStatusIcon(this.executionProgress, this.completionStatus);
         this.tooltip = this.buildTooltip();
     }
 
     private buildTooltip(): vscode.MarkdownString {
         const parts = [`**Build #${this.runNumber}**`];
+        if (this.details?.commit?.message) { parts.push(`Commit: ${this.details.commit.message}`); }
+        if (this.details?.startReason) { parts.push(`Started by: ${this.details.startReason}`); }
+        if (this.details?.cancelReason) { parts.push(`Cancellation: ${this.details.cancelReason}`); }
         parts.push(`Status: ${formatStatus(this.executionProgress, this.completionStatus)}`);
         if (this.startedDate) {
             parts.push(`Started: ${new Date(this.startedDate).toLocaleString()}`);
@@ -126,13 +130,14 @@ export class TestResultNode extends vscode.TreeItem {
         public readonly testId: string,
         public readonly className: string,
         public readonly testName: string,
-        public readonly status: 'passed' | 'failed' | 'skipped' | 'expectedFailure' | 'unknown',
+        public readonly status: 'passed' | 'failed' | 'skipped' | 'expectedFailure' | 'mixed' | 'unknown',
         public readonly duration?: number,
         public readonly destinationName?: string,
-        public readonly message?: string
+        public readonly message?: string,
+        public readonly destinations: TestResultNode[] = []
     ) {
         // Display test name as label, or class name if no test name
-        super(testName || className, vscode.TreeItemCollapsibleState.None);
+        super(testName || className, destinations.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
 
         this.contextValue = 'testResult';
         this.description = this.formatStatus();
@@ -156,6 +161,7 @@ export class TestResultNode extends vscode.TreeItem {
                 return new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed'));
             case 'skipped':
                 return new vscode.ThemeIcon('debug-step-over');
+            case 'mixed':
             case 'expectedFailure':
                 return new vscode.ThemeIcon('warning', new vscode.ThemeColor('testing.iconQueued'));
             default:
@@ -194,6 +200,7 @@ export class IssueNode extends vscode.TreeItem {
         super(message || 'Unknown Issue', vscode.TreeItemCollapsibleState.None);
 
         this.contextValue = 'issue';
+        if (filePath) { this.command = { command: 'xcodecloud.openIssue', title: 'Open Issue', arguments: [this] }; }
         this.description = this.formatIssueType();
         this.iconPath = this.getIssueIcon();
         this.tooltip = this.buildTooltip();
