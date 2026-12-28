@@ -48,6 +48,11 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically open the build log output channel when a build is triggered."
+        },
+        "xcodecloud.monitorTestFlight": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check linked TestFlight builds after successful Xcode Cloud runs and notify on processing or beta state changes."
         }
       }
     },
@@ -190,6 +195,41 @@
         "command": "xcodecloud.clearProblems",
         "title": "Xcode Cloud: Clear Build Problems",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "xcodecloud.buildTrends",
+        "title": "Xcode Cloud: Show Build Trends",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "xcodecloud.flakyTests",
+        "title": "Xcode Cloud: Find Flaky Tests",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "xcodecloud.compareBuilds",
+        "title": "Xcode Cloud: Compare Build Failures",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "xcodecloud.testFlight",
+        "title": "Xcode Cloud: Show TestFlight Status",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "xcodecloud.configureWebhook",
+        "title": "Xcode Cloud: Configure Webhook Relay",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "xcodecloud.disableWebhook",
+        "title": "Xcode Cloud: Disable Webhook Relay",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "xcodecloud.webhookStatus",
+        "title": "Xcode Cloud: Check Webhook Status",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -305,6 +345,26 @@
           "command": "xcodecloud.showProblems",
           "when": "view == xcodecloudWorkflowRuns && viewItem =~ /^buildRun/",
           "group": "3_inspect"
+        },
+        {
+          "command": "xcodecloud.buildTrends",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == workflow",
+          "group": "4_insights"
+        },
+        {
+          "command": "xcodecloud.flakyTests",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == workflow",
+          "group": "4_insights"
+        },
+        {
+          "command": "xcodecloud.compareBuilds",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == buildRunComplete",
+          "group": "4_insights"
+        },
+        {
+          "command": "xcodecloud.testFlight",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == buildRunComplete",
+          "group": "4_insights"
         }
       ],
       "commandPalette": [
@@ -326,6 +386,22 @@
         },
         {
           "command": "xcodecloud.showProblems",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.buildTrends",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.flakyTests",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.compareBuilds",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.testFlight",
           "when": "false"
         }
       ]
@@ -369,7 +445,8 @@
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vscode-test",
-    "deploy": "vsce publish"
+    "deploy": "vsce publish",
+    "test:relay": "node --test tools/webhook-relay/relay.test.cjs"
   },
   "dependencies": {
     "jose": "^6.2.3",

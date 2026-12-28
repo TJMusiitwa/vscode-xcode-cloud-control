@@ -1,3 +1,7 @@
+import { showBuildTrends, compareBuilds } from './lib/buildInsights';
+import { showFlakyTests } from './lib/flakyTests';
+import { TestFlightMonitor, showTestFlightStatus } from './lib/testFlight';
+import { WebhookMonitor } from './lib/webhook';
 import * as vscode from 'vscode';
 import { AppStoreConnectClient } from './lib/appstoreconnect/client';
 import { BuildDiagnostics } from './lib/buildDiagnostics';
@@ -26,7 +30,15 @@ export async function activate(context: vscode.ExtensionContext) {
 		unifiedProvider?.refresh();
 		updateStatusBar();
 	};
-	buildMonitor = new BuildMonitor(client, refreshBuilds);
+	const relay = new WebhookMonitor(context.secrets, () => buildMonitor?.refreshFromWebhook());
+	let flight = new TestFlightMonitor(client);
+	const completed = (id: string, label: string) => {
+		if (vscode.workspace.getConfiguration('xcodecloud').get('monitorTestFlight', true)) {
+			flight.track(id, label);
+			flight.start();
+		}
+	};
+	buildMonitor = new BuildMonitor(client, refreshBuilds, completed);
 	const diagnostics = new BuildDiagnostics();
 	let timelineGeneration = 0;
 	let configured = false;
@@ -51,7 +63,10 @@ export async function activate(context: vscode.ExtensionContext) {
 	async function configure() {
 		if (!client || !await ensureCredentials(context.secrets)) { return; }
 		buildMonitor?.dispose();
-		buildMonitor = new BuildMonitor(client, refreshBuilds);
+		relay.dispose();
+		flight.dispose();
+		flight = new TestFlightMonitor(client);
+		buildMonitor = new BuildMonitor(client, refreshBuilds, completed);
 		client.resetCredentials();
 		diagnostics.clear();
 		timelineGeneration++;
@@ -65,11 +80,30 @@ export async function activate(context: vscode.ExtensionContext) {
 			return;
 		}
 		buildMonitor.start();
+		void relay.start();
 		refreshBuilds();
 		void vscode.window.showInformationMessage('App Store Connect credentials saved.');
 	}
 
+	const api = client;
+	function inspect<T extends WorkflowNode | BuildRunNode>(command: string, handler: (node: T) => Promise<void>) {
+		return vscode.commands.registerCommand('xcodecloud.' + command, async (node?: T) => {
+			if (!node) { return; }
+			try { await handler(node); }
+			catch (error) { void vscode.window.showErrorMessage(`Xcode Cloud report failed. ${error}`); }
+		});
+	}
+
 	context.subscriptions.push(
+		relay,
+		{ dispose: () => flight.dispose() },
+		vscode.commands.registerCommand('xcodecloud.configureWebhook', () => relay.configure()),
+		vscode.commands.registerCommand('xcodecloud.disableWebhook', () => relay.disable()),
+		vscode.commands.registerCommand('xcodecloud.webhookStatus', () => relay.status()),
+		inspect<WorkflowNode>('buildTrends', node => showBuildTrends(api, node.workflowId, node.workflowName)),
+		inspect<WorkflowNode>('flakyTests', node => showFlakyTests(api, node.workflowId, node.workflowName)),
+		inspect<BuildRunNode>('compareBuilds', node => compareBuilds(api, node.workflowId, node.buildRunId, `#${node.runNumber}`)),
+		inspect<BuildRunNode>('testFlight', node => showTestFlightStatus(api, node.buildRunId)),
 		diagnostics,
 		statusBarItem,
 		workflowsTreeView,
@@ -345,6 +379,10 @@ export async function activate(context: vscode.ExtensionContext) {
 
 		// React to settings changes at runtime
 		vscode.workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('xcodecloud.monitorTestFlight')) {
+				flight.dispose();
+				flight = new TestFlightMonitor(api);
+			}
 			if (configured && e.affectsConfiguration('xcodecloud.pollIntervalSeconds')) {
 				buildMonitor?.restart();
 			}
@@ -362,6 +400,7 @@ export async function activate(context: vscode.ExtensionContext) {
 	configured = context.extensionMode !== vscode.ExtensionMode.Test && await client.hasCredentials();
 	if (configured) {
 		buildMonitor.start();
+		void relay.start();
 		updateStatusBar();
 	} else if (context.extensionMode !== vscode.ExtensionMode.Test) {
 		const choice = await vscode.window.showInformationMessage(
