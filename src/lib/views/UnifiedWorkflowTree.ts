@@ -114,7 +114,7 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
             items.push(...prItems);
         }
 
-        const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Select branch/tag or pull request (optional)' });
+        const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Select a branch, tag or pull request' });
         if (!pick) { return undefined; }
         return { gitRefId: (pick as any).gitRefId, pullRequestId: (pick as any).pullRequestId };
     }
@@ -143,7 +143,7 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 attrs.startedDate,
                 attrs.finishedDate,
                 workflow.appId,
-                { branch: run._sourceBranchName || run.relationships?.sourceBranchOrTag?.data?.attributes?.name, commit: attrs.sourceCommit, issueCounts: attrs.issueCounts, startReason: attrs.startReason, cancelReason: attrs.cancelReason }
+                { refId: run.relationships?.sourceBranchOrTag?.data?.id, branch: run._sourceBranchName || run.relationships?.sourceBranchOrTag?.data?.attributes?.name, commit: attrs.sourceCommit, issueCounts: attrs.issueCounts, startReason: attrs.startReason, cancelReason: attrs.cancelReason }
             );
         });
 

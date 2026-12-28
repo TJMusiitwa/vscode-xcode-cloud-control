@@ -14,14 +14,14 @@ export async function ensureCredentials(secretStorage: vscode.SecretStorage) {
         value: issuerId || '',
         ignoreFocusOut: true
     });
-    if (!inputIssuer) { return; }
+    if (!inputIssuer) { return false; }
 
     const inputKeyId = await vscode.window.showInputBox({
         prompt: 'App Store Connect Key ID',
         value: keyId || '',
         ignoreFocusOut: true
     });
-    if (!inputKeyId) { return; }
+    if (!inputKeyId) { return false; }
 
     const inputPrivateKey = await vscode.window.showInputBox({
         prompt: 'Paste App Store Connect Private Key (.p8) contents',
@@ -29,11 +29,12 @@ export async function ensureCredentials(secretStorage: vscode.SecretStorage) {
         ignoreFocusOut: true,
         password: true
     });
-    if (!inputPrivateKey) { return; }
+    if (!inputPrivateKey) { return false; }
 
     await secretStorage.store(SECRET_ISSUER_ID, inputIssuer.trim());
     await secretStorage.store(SECRET_KEY_ID, inputKeyId.trim());
     await secretStorage.store(SECRET_PRIVATE_KEY, inputPrivateKey.trim());
+    return true;
 }
 
 export const CredentialKeys = {

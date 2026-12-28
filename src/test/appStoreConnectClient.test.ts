@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { AppStoreConnectClient, AscApiError } from '../lib/appstoreconnect/client';
+import { AppStoreConnectClient } from '../lib/appstoreconnect/client';
 
 class MockSecrets {
     async get(_key: string): Promise<string | undefined> { return undefined; }
@@ -70,49 +70,6 @@ suite('AppStoreConnectClient - createBuildRun', () => {
 
         assert.strictEqual(capturedBody.data.relationships.sourceBranchOrTag, undefined);
         assert.strictEqual(capturedBody.data.relationships.pullRequest, undefined);
-    });
-});
-
-suite('AppStoreConnectClient - cancelBuildRun', () => {
-    test('returns true and calls DELETE on the build run when it succeeds', async () => {
-        const client = newClient();
-        let capturedPath: string | null = null;
-        (client as any).delete = async (path: string) => { capturedPath = path; };
-
-        const result = await client.cancelBuildRun('build-1');
-
-        assert.strictEqual(result, true);
-        assert.strictEqual(capturedPath, '/ciBuildRuns/build-1');
-    });
-
-    for (const status of [403, 404, 405]) {
-        test(`raises a "not supported" error for status ${status}`, async () => {
-            const client = newClient();
-            (client as any).delete = async () => {
-                throw new AscApiError(status, '/ciBuildRuns/build-1', 'unsupported');
-            };
-
-            await assert.rejects(
-                () => client.cancelBuildRun('build-1'),
-                (err: any) => {
-                    assert.match(err.message, /not supported by the App Store Connect API/);
-                    assert.match(err.message, new RegExp(String(status)));
-                    return true;
-                }
-            );
-        });
-    }
-
-    test('rethrows the original error for unrelated failures (e.g. 500)', async () => {
-        const client = newClient();
-        (client as any).delete = async () => {
-            throw new AscApiError(500, '/ciBuildRuns/build-1', 'Internal Server Error');
-        };
-
-        await assert.rejects(
-            () => client.cancelBuildRun('build-1'),
-            /Apple server error/
-        );
     });
 });
 

@@ -36,7 +36,8 @@
         "xcodecloud.pollIntervalSeconds": {
           "type": "number",
           "default": 30,
-          "description": "How often (in seconds) to poll for build status updates."
+          "description": "How often (in seconds) to poll for build status updates.",
+          "minimum": 5
         },
         "xcodecloud.enableDetailedTimeline": {
           "type": "boolean",
@@ -102,7 +103,7 @@
       },
       {
         "command": "xcodecloud.cancelBuild",
-        "title": "Xcode Cloud: Cancel Build",
+        "title": "Xcode Cloud: Open App Store Connect to Cancel Build",
         "icon": "$(debug-stop)"
       },
       {
@@ -154,6 +155,41 @@
         "command": "xcodecloud.loadTimeline",
         "title": "Xcode Cloud: Load Build Timeline",
         "icon": "$(timeline-view-icon)"
+      },
+      {
+        "command": "xcodecloud.rebuild",
+        "title": "Xcode Cloud: Rebuild",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "xcodecloud.cleanRebuild",
+        "title": "Xcode Cloud: Clean Rebuild",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "xcodecloud.buildLatest",
+        "title": "Xcode Cloud: Build Latest Revision of This Ref",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "xcodecloud.filterBranch",
+        "title": "Xcode Cloud: Filter by Branch or Tag",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "xcodecloud.artifacts",
+        "title": "Xcode Cloud: Browse Build Artifacts",
+        "icon": "$(package)"
+      },
+      {
+        "command": "xcodecloud.showProblems",
+        "title": "Xcode Cloud: Show Build Issues in Problems",
+        "icon": "$(issues)"
+      },
+      {
+        "command": "xcodecloud.clearProblems",
+        "title": "Xcode Cloud: Clear Build Problems",
+        "icon": "$(clear-all)"
       }
     ],
     "menus": {
@@ -182,6 +218,11 @@
           "command": "xcodecloud.configureCredentials",
           "when": "view == xcodecloudWorkflowRuns || view == xcodecloudWorkflowDetails",
           "group": "navigation"
+        },
+        {
+          "command": "xcodecloud.filterBranch",
+          "when": "view == xcodecloudWorkflowRuns",
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
@@ -216,6 +257,11 @@
           "group": "1_actions@1"
         },
         {
+          "command": "xcodecloud.viewBuildLogs",
+          "when": "view == xcodecloudWorkflowRuns && (viewItem == buildRunActive || viewItem =~ /^buildRunComplete/)",
+          "group": "1_actions@2"
+        },
+        {
           "command": "xcodecloud.openInBrowser",
           "when": "view == xcodecloudWorkflowRuns",
           "group": "2_navigation@1"
@@ -234,6 +280,53 @@
           "command": "xcodecloud.deleteWorkflow",
           "when": "view == xcodecloudWorkflowRuns && viewItem == workflow",
           "group": "3_danger@1"
+        },
+        {
+          "command": "xcodecloud.rebuild",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == buildRunComplete",
+          "group": "2_build"
+        },
+        {
+          "command": "xcodecloud.cleanRebuild",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == buildRunComplete",
+          "group": "2_build"
+        },
+        {
+          "command": "xcodecloud.buildLatest",
+          "when": "view == xcodecloudWorkflowRuns && viewItem == buildRunComplete",
+          "group": "2_build"
+        },
+        {
+          "command": "xcodecloud.artifacts",
+          "when": "view == xcodecloudWorkflowRuns && viewItem =~ /^buildRun/",
+          "group": "3_inspect"
+        },
+        {
+          "command": "xcodecloud.showProblems",
+          "when": "view == xcodecloudWorkflowRuns && viewItem =~ /^buildRun/",
+          "group": "3_inspect"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "xcodecloud.rebuild",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.cleanRebuild",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.buildLatest",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.artifacts",
+          "when": "false"
+        },
+        {
+          "command": "xcodecloud.showProblems",
+          "when": "false"
         }
       ]
     },

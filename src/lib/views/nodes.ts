@@ -46,7 +46,7 @@ export class BuildRunNode extends vscode.TreeItem {
         public readonly startedDate?: string,
         public readonly finishedDate?: string,
         public readonly appId?: string,
-        public readonly details?: { branch?: string; commit?: any; issueCounts?: any; startReason?: string; cancelReason?: string }
+        public readonly details?: { refId?: string; branch?: string; commit?: any; issueCounts?: any; startReason?: string; cancelReason?: string }
     ) {
         super(`#${runNumber}`, vscode.TreeItemCollapsibleState.Collapsed);
 

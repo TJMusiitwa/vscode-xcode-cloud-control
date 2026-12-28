@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { AppStoreConnectClient } from './lib/appstoreconnect/client';
+import { BuildDiagnostics } from './lib/buildDiagnostics';
+import { browseBuildArtifacts } from './lib/views/artifactBrowser';
 import { BuildMonitor } from './lib/buildMonitor';
 import { ensureCredentials } from './lib/credentials';
 import { TimelineGenerator, TimelineLoader, TimelineTreeDataProvider } from './lib/timeline';
@@ -20,16 +22,19 @@ export async function activate(context: vscode.ExtensionContext) {
 	workflowDetailsProvider = new WorkflowDetailsTreeDataProvider(client);
 
 	// Initialize build monitor for notifications
-	buildMonitor = new BuildMonitor(client, () => {
+	const refreshBuilds = () => {
 		unifiedProvider?.refresh();
 		updateStatusBar();
-	});
+	};
+	buildMonitor = new BuildMonitor(client, refreshBuilds);
+	const diagnostics = new BuildDiagnostics();
+	let timelineGeneration = 0;
+	let configured = false;
 
 	// Create status bar item
 	statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
 	statusBarItem.command = 'xcodecloudWorkflowRuns.focus';
 	statusBarItem.tooltip = 'Xcode Cloud Build Status';
-	updateStatusBar();
 
 	// Create and register tree providers
 	const workflowsTreeView = vscode.window.createTreeView('xcodecloudWorkflowRuns', {
@@ -43,7 +48,28 @@ export async function activate(context: vscode.ExtensionContext) {
 		showCollapseAll: true
 	});
 
+	async function configure() {
+		if (!client || !await ensureCredentials(context.secrets)) { return; }
+		buildMonitor?.dispose();
+		buildMonitor = new BuildMonitor(client, refreshBuilds);
+		client.resetCredentials();
+		diagnostics.clear();
+		timelineGeneration++;
+		timelineProvider.setTimeline([]);
+		workflowDetailsProvider?.clear();
+		configured = await client.hasCredentials();
+		if (!configured) {
+			statusBarItem?.hide();
+			void vscode.window.showErrorMessage('Could not create an App Store Connect token. Check the key and issuer.');
+			return;
+		}
+		buildMonitor.start();
+		refreshBuilds();
+		void vscode.window.showInformationMessage('App Store Connect credentials saved.');
+	}
+
 	context.subscriptions.push(
+		diagnostics,
 		statusBarItem,
 		workflowsTreeView,
 		timelineTreeView,
@@ -66,13 +92,9 @@ export async function activate(context: vscode.ExtensionContext) {
 		}),
 
 		// Configure credentials
-		vscode.commands.registerCommand('xcodecloud.configureCredentials', async () => {
-			await ensureCredentials(context.secrets);
-			vscode.window.showInformationMessage('App Store Connect credentials saved.');
-			unifiedProvider?.refresh();
-			buildMonitor?.start();
-			updateStatusBar();
-		}),
+		vscode.commands.registerCommand('xcodecloud.configureCredentials', configure),
+		vscode.commands.registerCommand('xcodecloud.refreshBuildRuns', refreshBuilds),
+		vscode.commands.registerCommand('xcodecloud.refreshBuildActions', refreshBuilds),
 
 		// Refresh commands
 		vscode.commands.registerCommand('xcodecloud.refreshWorkflows', () => unifiedProvider?.refresh()),
@@ -89,6 +111,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
 				// Pick branch/tag (scmGitReferences) or an open pull request (scmPullRequests) as the build target
 				const target = await unifiedProvider?.pickBuildTarget(workflowId);
+				if (!target) { return; }
 				const buildRun = await client.createBuildRun(workflowId, target?.gitRefId, { pullRequestId: target?.pullRequestId });
 
 				const buildId = buildRun?.id;
@@ -111,25 +134,67 @@ export async function activate(context: vscode.ExtensionContext) {
 			}
 		}),
 
-		// Cancel build
-		vscode.commands.registerCommand('xcodecloud.cancelBuild', async (buildNode?: BuildRunNode) => {
-			if (!client || !buildNode?.buildRunId) { return; }
+		// Apple exposes cancellation only through its UI.
+		vscode.commands.registerCommand('xcodecloud.cancelBuild', (node?: BuildRunNode) => {
+			const path = node?.appId ? `apps/${encodeURIComponent(node.appId)}/ci/builds/${encodeURIComponent(node.buildRunId)}` : 'apps';
+			return vscode.env.openExternal(vscode.Uri.parse(`https://appstoreconnect.apple.com/${path}`));
+		}),
 
-			const confirm = await vscode.window.showWarningMessage(
-				`Are you sure you want to cancel build #${buildNode.runNumber}?`,
-				{ modal: true },
-				'Cancel Build'
-			);
+		...['rebuild', 'cleanRebuild', 'buildLatest'].map(action =>
+			vscode.commands.registerCommand('xcodecloud.' + action, async (node?: BuildRunNode) => {
+				if (!client || !node?.buildRunId) { return; }
+				const latest = action === 'buildLatest';
+				if (latest && !node.details?.refId) {
+					void vscode.window.showWarningMessage('No Git reference is available for this build.');
+					return;
+				}
+				const label = latest ? 'Build Latest Revision' : action === 'cleanRebuild' ? 'Clean Rebuild' : 'Rebuild';
+				if (await vscode.window.showWarningMessage(`${label} for build #${node.runNumber}?`, { modal: true }, label) !== label) { return; }
+				try {
+					const run = latest
+						? await client.createBuildRun(node.workflowId, node.details?.refId)
+						: await client.rebuildBuildRun(node.workflowId, node.buildRunId, action === 'cleanRebuild');
+					if (!run?.id) { throw new Error('Apple returned no build identifier. Check recent builds before retrying.'); }
+					buildMonitor?.trackBuild(run.id, `Rebuild of #${node.runNumber}`, run.attributes?.number);
+					refreshBuilds();
+					void vscode.window.showInformationMessage(`Queued build #${run.attributes?.number ?? run.id}.`);
+				} catch (error) {
+					void vscode.window.showErrorMessage(`${label} failed. ${error}`);
+				}
+			})
+		),
+		vscode.commands.registerCommand('xcodecloud.filterBranch', async () => {
+			const branch = await vscode.window.showInputBox({
+				prompt: 'Filter recent runs by exact branch or tag name. Leave blank to show all.',
+				value: workflowsTreeView.description?.toString()
+			});
+			if (branch === undefined) { return; }
+			workflowsTreeView.description = branch.trim() || undefined;
+			unifiedProvider?.setBranchFilter(branch);
+		}),
+		vscode.commands.registerCommand('xcodecloud.openIssue', issue => diagnostics.openIssue(issue)),
+		vscode.commands.registerCommand('xcodecloud.clearProblems', () => diagnostics.clear()),
+		vscode.commands.registerCommand('xcodecloud.showProblems', async (node?: BuildRunNode) => {
+			if (!client || !node?.buildRunId) { return; }
+			await diagnostics.showBuild(client, node.buildRunId);
+			await vscode.commands.executeCommand('workbench.actions.view.problems');
+		}),
+		vscode.commands.registerCommand('xcodecloud.artifacts', async (node?: BuildRunNode) => {
+			if (client && node?.buildRunId) { await browseBuildArtifacts(client, node.buildRunId); }
+		}),
 
-			if (confirm !== 'Cancel Build') { return; }
+		// View build logs
+		vscode.commands.registerCommand('xcodecloud.viewBuildLogs', async (buildRunNode?: BuildRunNode) => {
+			if (!buildMonitor || !buildRunNode?.buildRunId) { return; }
 
+			const workflowName = `Build #${buildRunNode.runNumber}`;
 			try {
-				await client.cancelBuildRun(buildNode.buildRunId);
-				vscode.window.showInformationMessage(`Build #${buildNode.runNumber} canceled.`);
-				unifiedProvider?.refresh();
-				updateStatusBar();
+				await vscode.window.withProgress(
+					{ location: vscode.ProgressLocation.Notification, title: `Loading logs for ${workflowName}...` },
+					() => buildMonitor!.viewBuildLogs(buildRunNode.buildRunId, buildRunNode.runNumber, workflowName)
+				);
 			} catch (err: any) {
-				vscode.window.showErrorMessage(`Failed to cancel build: ${err?.message || String(err)}`);
+				vscode.window.showErrorMessage(`Failed to load build logs: ${err?.message || String(err)}`);
 			}
 		}),
 
@@ -137,6 +202,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('xcodecloud.loadTimeline', async (buildRunNode?: BuildRunNode) => {
 			if (!client || !buildRunNode?.buildRunId) { return; }
 
+			const generation = ++timelineGeneration;
 			const config = vscode.workspace.getConfiguration('xcodecloud');
 			const enableDetailed = config.get<boolean>('enableDetailedTimeline', true);
 
@@ -149,17 +215,19 @@ export async function activate(context: vscode.ExtensionContext) {
 				const isDetailed = await generator.canFetchDetailedTasks(enableDetailed);
 				const raw = await generator.generateTimeline(
 					{ buildRunId: buildRunNode.buildRunId, workflowName: `Build #${buildRunNode.runNumber}` },
-					{ fetchDetailedTasks: isDetailed, onProgress: msg => timelineProvider.setLoading(true, msg) }
+					{ fetchDetailedTasks: isDetailed, onProgress: msg => { if (generation === timelineGeneration) { timelineProvider.setLoading(true, msg); } } }
 				);
+				if (generation !== timelineGeneration) { return; }
 				const loader = new TimelineLoader();
 				const result = loader.load(raw);
 
 				if (result.success && result.data) {
-					timelineProvider.setTimeline(result.data, !isDetailed);
+					timelineProvider.setTimeline(result.data, !raw.some(action => action.children?.length));
 				} else {
 					timelineProvider.setError(result.errors[0]?.message ?? 'Failed to load timeline');
 				}
 			} catch (err: any) {
+				if (generation !== timelineGeneration) { return; }
 				timelineProvider.setError(`Error: ${err?.message || String(err)}`);
 			}
 		}),
@@ -276,11 +344,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
 		// React to settings changes at runtime
 		vscode.workspace.onDidChangeConfiguration(e => {
-			if (e.affectsConfiguration('xcodecloud.pollIntervalSeconds')) {
+			if (configured && e.affectsConfiguration('xcodecloud.pollIntervalSeconds')) {
 				buildMonitor?.restart();
 			}
 			if (e.affectsConfiguration('xcodecloud.enableDetailedTimeline')) {
-				// Reset the timeline so the next load respects the new setting
+				timelineGeneration++;
 				timelineProvider.setTimeline([]);
 			}
 		}),
@@ -290,21 +358,18 @@ export async function activate(context: vscode.ExtensionContext) {
 	);
 
 	// Prompt for credentials on first run
-	const configured = await client.hasCredentials();
-	if (!configured) {
+	configured = context.extensionMode !== vscode.ExtensionMode.Test && await client.hasCredentials();
+	if (configured) {
+		buildMonitor.start();
+		updateStatusBar();
+	} else if (context.extensionMode !== vscode.ExtensionMode.Test) {
 		const choice = await vscode.window.showInformationMessage(
 			'Configure App Store Connect credentials to use Xcode Cloud Control.',
 			'Configure'
 		);
 		if (choice === 'Configure') {
-			await ensureCredentials(context.secrets);
+			await configure();
 		}
-	}
-
-	// Start build monitoring if credentials exist
-	if (configured) {
-		buildMonitor.start();
-		statusBarItem.show();
 	}
 
 	unifiedProvider?.refresh();
@@ -317,7 +382,7 @@ async function updateStatusBar() {
 		const runs = await client.listAllRecentBuilds({ limit: 5 });
 		const data = runs?.data || [];
 
-		const running = data.filter((r: any) => {
+		const running = buildMonitor?.activeCount || data.filter((r: any) => {
 			const progress = r?.attributes?.executionProgress?.toUpperCase();
 			return progress === 'RUNNING' || progress === 'PENDING';
 		}).length;
@@ -333,7 +398,7 @@ async function updateStatusBar() {
 			if (status === 'SUCCEEDED') {
 				statusBarItem.text = '$(pass) Xcode Cloud';
 				statusBarItem.backgroundColor = undefined;
-			} else if (status === 'FAILED') {
+			} else if (status === 'FAILED' || status === 'ERRORED') {
 				statusBarItem.text = '$(error) Xcode Cloud';
 				statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
 			} else {
