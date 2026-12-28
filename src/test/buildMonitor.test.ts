@@ -51,6 +51,34 @@ suite('BuildMonitor Tests', () => {
         monitor.dispose();
     });
 
+
+    test('retries failed action logs while continuing to later actions', async () => {
+        const client = new MockClient();
+        let firstCalls = 0;
+        let secondCalls = 0;
+        client.listAllRecentBuilds = async () => ({ data: [] });
+        client.get = async () => ({ data: { attributes: { executionProgress: 'RUNNING' } } });
+        client.getBuildActions = async () => ({ data: [
+            { id: 'first', attributes: { executionProgress: 'COMPLETE' } },
+            { id: 'second', attributes: { executionProgress: 'COMPLETE' } }
+        ] });
+        client.getBuildActionArtifacts = async (id: string) => {
+            if (id === 'first' && ++firstCalls === 1) { throw new Error('temporary'); }
+            if (id === 'second') { secondCalls++; }
+            return { data: [{ id, attributes: { fileType: 'LOG', fileName: 'build.log' } }] };
+        };
+        client.getArtifact = async () => ({ data: { attributes: { downloadUrl: 'https://example.com/log' } } });
+        client.downloadArtifactContent = async () => 'log';
+        const monitor = new BuildMonitor(client);
+        monitor.trackBuild('build', 'Build');
+        await (monitor as any).pollBuilds();
+        await (monitor as any).pollBuilds();
+        assert.strictEqual(firstCalls, 2);
+        assert.strictEqual(secondCalls, 1);
+        assert.strictEqual(monitor.activeCount, 1);
+        monitor.dispose();
+    });
+
     test('discoverActiveBuilds adds running builds to tracked map', async () => {
         const client = new MockClient();
         // Mock listAllRecentBuilds

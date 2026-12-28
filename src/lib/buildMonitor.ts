@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { AppStoreConnectClient } from './appstoreconnect/client';
+import { AppStoreConnectClient, AscApiError } from './appstoreconnect/client';
 import { fetchActionLogs } from './buildLogFetcher';
 import { BuildLogStream } from './buildLogStream';
 import { POLL_INTERVAL_MS_ACTIVE, POLL_INTERVAL_MS_IDLE } from './constants';
@@ -11,7 +11,7 @@ interface TrackedBuild {
     runNumber?: number;
     status: string;
     state: string;
-    knownActions: Map<string, { name: string; status: string; type: string }>;
+    knownActions: Map<string, { name: string; status: string; type: string; logsFetched?: boolean }>;
 }
 
 /**
@@ -31,6 +31,8 @@ export class BuildMonitor {
         private client: AppStoreConnectClient,
         private onBuildUpdate?: () => void
     ) { }
+
+    get activeCount(): number { return this.trackedBuilds.size; }
 
     private getConfiguredPollInterval(): number {
         const config = vscode.workspace.getConfiguration('xcodecloud');
@@ -110,6 +112,7 @@ export class BuildMonitor {
         }
 
         this.updatePollingInterval();
+        this.onBuildUpdate?.();
     }
 
     private async pollBuilds(): Promise<void> {
@@ -118,40 +121,44 @@ export class BuildMonitor {
         try {
             await this.discoverActiveBuilds();
 
-        for (const [buildId, tracked] of this.trackedBuilds) {
-            try {
-                const response = await this.client.get(`/ciBuildRuns/${buildId}`);
-                const build = response?.data;
+            for (const [buildId, tracked] of this.trackedBuilds) {
+                try {
+                    const response = await this.client.get(`/ciBuildRuns/${buildId}`);
+                    const build = response?.data;
 
-                if (!build) { continue; }
+                    if (!build) { continue; }
 
-                const progress = build?.attributes?.executionProgress || '';
-                const state = build?.attributes?.completionStatus || '';
-                const workflowName = tracked.workflowName || `Build ${buildId}`;
+                    const progress = build?.attributes?.executionProgress || '';
+                    const state = build?.attributes?.completionStatus || '';
+                    const workflowName = tracked.workflowName || `Build ${buildId}`;
 
-                // Poll actions for log streaming
-                await this.pollActionsForLogs(buildId, tracked);
+                    // Poll actions for log streaming
+                    await this.pollActionsForLogs(buildId, tracked);
 
-                // Check if build has completed
-                if (progress.toUpperCase() === 'COMPLETE' && tracked.status !== 'COMPLETE') {
-                    this.notifyBuildComplete(buildId, workflowName, state);
-                    this.buildLogStream.closeBuild(buildId);
-                    this.trackedBuilds.delete(buildId);
-                    this.completedBuilds.add(buildId);
-                    this.onBuildUpdate?.();
-                } else if (progress.toUpperCase() !== tracked.status) {
-                    // Update status
-                    tracked.status = progress.toUpperCase();
-                    tracked.state = state;
+                    // Check if build has completed
+                    if (progress.toUpperCase() === 'COMPLETE' && tracked.status !== 'COMPLETE') {
+                        this.notifyBuildComplete(buildId, workflowName, state);
+                        this.buildLogStream.closeBuild(buildId);
+                        this.trackedBuilds.delete(buildId);
+                        this.completedBuilds.add(buildId);
+                        this.onBuildUpdate?.();
+                    } else if (progress.toUpperCase() !== tracked.status) {
+                        // Update status
+                        tracked.status = progress.toUpperCase();
+                        tracked.state = state;
+                    }
+                } catch (err) {
+                    if (err instanceof AscApiError && err.statusCode === 404) {
+                        this.trackedBuilds.delete(buildId);
+                        this.completedBuilds.add(buildId);
+                        this.onBuildUpdate?.();
+                    }
+                    logger.error(`Failed to poll build ${buildId}: ${err}`);
                 }
-            } catch (err) {
-                // Build may no longer exist or API error - remove from tracking
-                logger.error(`Failed to poll build ${buildId}: ${err}`);
             }
-        }
 
-        // Polling loop might change active vs idle status
-        this.updatePollingInterval();
+            // Polling loop might change active vs idle status
+            this.updatePollingInterval();
         } finally {
             this.pollInFlight = false;
         }
@@ -170,47 +177,32 @@ export class BuildMonitor {
                 const status = attrs.executionProgress?.toUpperCase() || 'UNKNOWN';
                 const completionStatus = attrs.completionStatus?.toUpperCase() || '';
 
-                const known = tracked.knownActions.get(actionId);
-
+                let known = tracked.knownActions.get(actionId);
                 if (!known) {
-                    // newly discovered action
-                    tracked.knownActions.set(actionId, { name, status, type });
+                    known = { name, status: '', type };
+                    tracked.knownActions.set(actionId, known);
+                }
+                if (known.status !== status) {
+                    known.status = status;
                     if (status === 'RUNNING') {
                         this.buildLogStream.appendActionStart(buildId, name, type);
-                        // Refresh tree so the spinning icon appears immediately
-                        this.onBuildUpdate?.();
                     } else if (status === 'COMPLETE') {
                         this.buildLogStream.appendActionComplete(buildId, name, completionStatus);
-                        await this.fetchAndAppendActionLogs(buildId, actionId);
-                        // Refresh tree so the completed action status/icon updates immediately
-                        this.onBuildUpdate?.();
                     }
-                } else {
-                    // updated action status
-                    if (known.status !== status) {
-                        known.status = status;
-                        if (status === 'RUNNING') {
-                            this.buildLogStream.appendActionStart(buildId, name, type);
-                            // Refresh tree so the spinning icon appears immediately
-                            this.onBuildUpdate?.();
-                        } else if (status === 'COMPLETE') {
-                            this.buildLogStream.appendActionComplete(buildId, name, completionStatus);
-                            await this.fetchAndAppendActionLogs(buildId, actionId);
-                            // Refresh tree so the completed action status/icon updates immediately
-                            this.onBuildUpdate?.();
-                        }
+                    this.onBuildUpdate?.();
+                }
+                if (status === 'COMPLETE' && !known.logsFetched) {
+                    try {
+                        const logs = await fetchActionLogs(this.client, actionId);
+                        for (const log of logs) { this.buildLogStream.appendActionLogs(buildId, log); }
+                        known.logsFetched = logs.length > 0;
+                    } catch (err) {
+                        logger.warn(`Failed to fetch logs for action ${actionId}: ${err}`);
                     }
                 }
             }
         } catch (err) {
             logger.warn(`Failed to poll actions for build ${buildId}: ${err}`);
-        }
-    }
-
-    private async fetchAndAppendActionLogs(buildId: string, actionId: string): Promise<void> {
-        const logs = await fetchActionLogs(this.client, actionId);
-        for (const log of logs) {
-            this.buildLogStream.appendActionLogs(buildId, log);
         }
     }
 
@@ -245,7 +237,14 @@ export class BuildMonitor {
                 const status = (attrs.completionStatus || attrs.executionProgress || 'UNKNOWN').toUpperCase();
 
                 this.buildLogStream.appendActionComplete(buildId, name, status);
-                const logs = await fetchActionLogs(this.client, action.id);
+                let logs: string[];
+                try {
+                    logs = await fetchActionLogs(this.client, action.id);
+                } catch (err) {
+                    allLogsAvailable = false;
+                    this.buildLogStream.appendActionLogs(buildId, `Failed to load logs for ${name}: ${err}`);
+                    continue;
+                }
                 if (logs.length === 0) {
                     allLogsAvailable = false;
                     this.buildLogStream.appendActionLogs(buildId, '(No log artifacts available for this action.)');
@@ -285,6 +284,7 @@ export class BuildMonitor {
                             knownActions: new Map()
                         });
 
+                        this.onBuildUpdate?.();
                         if (runNumber) {
                             const config = vscode.workspace.getConfiguration('xcodecloud');
                             if (config.get<boolean>('autoShowBuildLogs', true)) {
