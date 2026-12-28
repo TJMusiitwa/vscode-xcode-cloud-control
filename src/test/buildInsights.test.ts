@@ -13,6 +13,14 @@ suite('Build insights', () => {
         assert.match(report, /Mean queue time: 10s \(1 runs\)/);
         assert.match(report, /Completed: 2\. Successful: 1/);
     });
+    test('contrasts equally sized recent and previous samples', () => {
+        const runs = ['SUCCEEDED', 'SUCCEEDED', 'FAILED', 'SUCCEEDED', 'FAILED'].map(completionStatus => ({
+            attributes: { executionProgress: 'COMPLETE', completionStatus }
+        }));
+        const report = createTrendsReport('App', runs);
+        assert.ok(report.includes('| Latest 2 | 100%'));
+        assert.ok(report.includes('| Previous 2 | 50%'));
+    });
     test('compares failure identities and safely formats API text', () => {
         const report = createComparisonReport({ label: 'one', failures: [{ key: 'a', description: 'fixed' }, { key: 'c', description: 'same' }] }, { label: 'two', failures: [{ key: 'b', description: '<new>' }, { key: 'c', description: 'same' }] });
         assert.match(report, /New failures \(1\)/);

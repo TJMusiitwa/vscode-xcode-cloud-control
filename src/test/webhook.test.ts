@@ -19,3 +19,38 @@ suite('Webhook stream', () => {
         assert.throws(() => stream.push('x'.repeat(5000)));
     });
 });
+
+suite('Local webhook integration', () => {
+    test('an authenticated relay event reaches the monitor', async function () {
+        this.timeout(6000);
+        const { createRelay } = require('../../tools/webhook-relay/relay.cjs');
+        const { WebhookMonitor } = await import('../lib/webhook.js');
+        const hookSecret = 'h'.repeat(40);
+        const token = 't'.repeat(40);
+        const server = createRelay({ hookSecret, eventToken: token });
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+        });
+        const base = 'http://127.0.0.1:' + server.address().port;
+        const endpoint = base + '/events';
+        const secrets = { get: async () => JSON.stringify({ endpoint, token }) };
+        let calls = 0;
+        const monitor = new WebhookMonitor(secrets as any, () => calls++);
+        try {
+            const ready = new Promise<void>(resolve => server.once('request', () => resolve()));
+            await monitor.start();
+            await ready;
+            const response = await fetch(base + '/hook/' + hookSecret, { method: 'POST', body: '{}' });
+            assert.strictEqual(response.status, 204);
+            for (let attempt = 0; !calls && attempt < 100; attempt++) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            assert.strictEqual(calls, 1);
+        } finally {
+            monitor.dispose();
+            server.closeAllConnections();
+            server.close();
+        }
+    });
+});

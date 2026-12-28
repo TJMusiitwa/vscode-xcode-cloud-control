@@ -19,7 +19,23 @@ export function createTrendsReport(workflowName: string, runs: any[]): string {
     const queues = complete.map(run => duration(run.attributes?.createdDate, run.attributes?.startedDate)).filter((v): v is number => v !== undefined);
     const average = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined;
     const passed = complete.filter(run => run.attributes?.completionStatus === 'SUCCEEDED').length;
-    const lines = [`# ${text(workflowName)} build trends`, '', `Recent runs: ${runs.length}. Completed: ${complete.length}. Successful: ${passed}.`, '', `Mean execution time: ${seconds(average(durations))} (${durations.length} runs). Mean queue time: ${seconds(average(queues))} (${queues.length} runs).`, '', '| Build | Status | Created | Queue | Execution |', '| --- | --- | --- | ---: | ---: |'];
+    const lines = [
+        `# ${text(workflowName)} build trends`, '',
+        `Recent runs: ${runs.length}. Completed: ${complete.length}. Successful: ${passed}.`, '',
+        `Mean execution time: ${seconds(average(durations))} (${durations.length} runs). Mean queue time: ${seconds(average(queues))} (${queues.length} runs).`, ''
+    ];
+    const windowSize = Math.min(10, Math.floor(complete.length / 2));
+    if (windowSize >= 2) {
+        lines.push('| Completed builds | Success rate | Mean queue | Mean execution |', '| --- | ---: | ---: | ---: |');
+        for (const [index, label] of ['Latest', 'Previous'].entries()) {
+            const group = complete.slice(index * windowSize, (index + 1) * windowSize).map(run => run.attributes);
+            const rate = group.filter(a => a.completionStatus === 'SUCCEEDED').length / windowSize;
+            const mean = (from: string, to: string) => seconds(average(group.map(a => duration(a[from], a[to])).filter((v): v is number => v !== undefined)));
+            lines.push(`| ${label} ${windowSize} | ${Math.round(rate * 100)}% | ${mean('createdDate', 'startedDate')} | ${mean('startedDate', 'finishedDate')} |`);
+        }
+        lines.push('', 'Rates include all completed runs. Timing averages omit missing or invalid timestamps.', '');
+    }
+    lines.push('| Build | Status | Created | Queue | Execution |', '| --- | --- | --- | ---: | ---: |');
     for (const run of runs) {
         const a = run.attributes || {};
         lines.push(`| ${text(a.number ?? run.id)} | ${text(a.completionStatus || a.executionProgress || 'Unknown')} | ${text(a.createdDate || '—')} | ${seconds(duration(a.createdDate, a.startedDate))} | ${seconds(duration(a.startedDate, a.finishedDate))} |`);
@@ -71,7 +87,9 @@ export function createComparisonReport(base: { label: string; failures: Failure[
 async function displayReport(content: string): Promise<void> {
     const document = await vscode.workspace.openTextDocument({ language: 'markdown', content });
     await vscode.window.showTextDocument(document, { preview: true });
-    await vscode.commands.executeCommand('markdown.showPreviewToSide', document.uri);
+    if ((await vscode.commands.getCommands()).includes('markdown.showPreviewToSide')) {
+        await vscode.commands.executeCommand('markdown.showPreviewToSide', document.uri);
+    }
 }
 
 export async function showBuildTrends(client: AppStoreConnectClient, workflowId: string, workflowName: string): Promise<void> {
