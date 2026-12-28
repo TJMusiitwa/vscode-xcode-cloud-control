@@ -42,8 +42,13 @@ export class AppStoreConnectClient {
     private cache = new Map<string, { data: any; expiresAt: number }>();
     private requestQueue = Promise.resolve();
 
-    constructor(secretStorage: vscode.SecretStorage) {
+    constructor(private secretStorage: vscode.SecretStorage) {
         this.jwt = new JwtProvider(secretStorage);
+    }
+
+    resetCredentials(): void {
+        this.jwt = new JwtProvider(this.secretStorage);
+        this.invalidateCache();
     }
 
     /**
@@ -257,7 +262,11 @@ export class AppStoreConnectClient {
     async listBuildRuns(options: { workflowId: string; limit?: number }) {
         const limit = options.limit || 25;
         const items = await this.fetchAllPages(`/ciWorkflows/${options.workflowId}/buildRuns?sort=-number&include=sourceBranchOrTag,pullRequest`, limit);
-        return { data: items };
+        return { data: items.map((run: any) => {
+            const branchId = run.relationships?.sourceBranchOrTag?.data?.id;
+            const branch = run._included?.find((resource: any) => resource.type === 'scmGitReferences' && resource.id === branchId);
+            return { ...run, _sourceBranchName: branch?.attributes?.name };
+        }) };
     }
 
     // Xcode Cloud: list build runs for a product (alternative to per-workflow)
