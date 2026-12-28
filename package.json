@@ -449,21 +449,21 @@
     "test:relay": "node --test tools/webhook-relay/relay.test.cjs"
   },
   "dependencies": {
-    "jose": "^6.2.3",
-    "undici": "^8.7.0"
+    "jose": "^6.3.1",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
-    "@babel/eslint-parser": "^8.0.1",
-    "@babel/plugin-syntax-typescript": "^8.0.3",
+    "@babel/eslint-parser": "^8.1.8",
+    "@babel/plugin-syntax-typescript": "^8.1.5",
     "@types/mocha": "^10.0.10",
-    "@types/node": "^26.1.1",
-    "@types/vscode": "^1.125.0",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0",
-    "@vscode/vsce": "^3.9.2",
-    "esbuild": "^0.28.1",
-    "eslint": "^10.7.0",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "1.125.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "npm-run-all": "^4.1.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
