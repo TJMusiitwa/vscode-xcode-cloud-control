@@ -1,5 +1,5 @@
 import { AppStoreConnectClient } from '../appstoreconnect/client';
-import { isXCResultToolAvailable } from './xcresult-parser';
+import { isXCResultToolAvailable, readResultBundle } from './xcresult-parser';
 
 export class TimelineGenerator {
     constructor(private client: AppStoreConnectClient) { }
@@ -57,19 +57,6 @@ export class TimelineGenerator {
                     }
                 }
 
-                // If no detailed tasks, fallback to log artifact parsing or basic
-                if (!actionNode.children || actionNode.children.length === 0) {
-                    options.onProgress(`Parsing log artifacts for action ${name}...`);
-                    try {
-                        const parsedTasks = await this.parseLogArtifactsForAction(action.id);
-                        if (parsedTasks && parsedTasks.length > 0) {
-                            actionNode.children = parsedTasks;
-                        }
-                    } catch (e) {
-                        // fallback to basic empty
-                    }
-                }
-
                 timeline.push(actionNode);
             }
 
@@ -80,30 +67,10 @@ export class TimelineGenerator {
     }
 
     private async fetchDetailedTasksForAction(actionId: string): Promise<any[]> {
-        // Here we would use xcresulttool to parse detailed timeline
-        // This is a placeholder for the actual complex implementation
-        // Since we are on platform gated environment
-        return [
-            {
-                id: `${actionId}-task1`,
-                type: 'task',
-                name: 'Prepare Build Environment',
-                status: 'SUCCEEDED',
-                durationMs: 1500
-            }
-        ];
-    }
-
-    private async parseLogArtifactsForAction(actionId: string): Promise<any[]> {
-        // Fallback for non-macOS or when xcresulttool fails
-        return [
-            {
-                id: `${actionId}-fallback-task`,
-                type: 'task',
-                name: 'Build Execution (API-level)',
-                status: 'SUCCEEDED',
-                durationMs: 1000
-            }
-        ];
+        const artifacts = await this.client.getBuildActionArtifacts(actionId);
+        const result = (artifacts?.data || []).find((artifact: any) => artifact.attributes?.fileType === 'RESULT_BUNDLE');
+        if (!result) { return []; }
+        const url = result.attributes?.downloadUrl || (await this.client.getArtifact(result.id))?.data?.attributes?.downloadUrl;
+        return url ? readResultBundle(url, actionId) : [];
     }
 }

@@ -61,7 +61,7 @@ export class TimelineTreeDataProvider implements vscode.TreeDataProvider<vscode.
         if (!element) {
             const rootItems: vscode.TreeItem[] = [];
             if (this.isFallbackMode) {
-                rootItems.push(new TimelineMessageItem('Running on Windows/Linux — timeline shows API-level actions only. Install Xcode on macOS for detailed phase breakdown.', 'warning'));
+                rootItems.push(new TimelineMessageItem('Timeline shows API-level actions. Enable detailed timelines and install Xcode to inspect result bundles.', 'warning'));
             }
             return rootItems.concat(this.data.map(d => new TimelineNode(d)));
         }
