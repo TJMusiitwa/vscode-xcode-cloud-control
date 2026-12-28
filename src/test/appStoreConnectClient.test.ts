@@ -174,3 +174,29 @@ suite('AppStoreConnectClient - SCM providers and pull requests', () => {
         assert.strictEqual(capturedPath, '/scmPullRequests/pr-1');
     });
 });
+
+suite('App Store Connect pagination and rebuild', () => {
+    test('follows Apple links.next until all results are loaded', async () => {
+        const client = new AppStoreConnectClient({} as any);
+        const paths: string[] = [];
+        client.get = async (path: string) => {
+            paths.push(path);
+            return paths.length === 1
+                ? { data: [{ id: 'one' }], links: { next: 'https://api.appstoreconnect.apple.com/v1/ciBuildActions/a/testResults?cursor=next' } }
+                : { data: [{ id: 'two' }] };
+        };
+        const result = await client.getTestResults('a');
+        assert.deepStrictEqual(result.data.map((item: any) => item.id), ['one', 'two']);
+        assert.strictEqual(paths[1], '/ciBuildActions/a/testResults?cursor=next');
+    });
+
+    test('rebuild posts the original run and clean setting', async () => {
+        const client = new AppStoreConnectClient({} as any);
+        let payload: any;
+        client.post = async (_path: string, body: any) => { payload = body; return { data: { id: 'new' } }; };
+        const result = await client.rebuildBuildRun('workflow', 'run', true);
+        assert.strictEqual(result.id, 'new');
+        assert.strictEqual(payload.data.relationships.buildRun.data.id, 'run');
+        assert.strictEqual(payload.data.attributes.clean, true);
+    });
+});

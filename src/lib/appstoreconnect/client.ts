@@ -8,7 +8,8 @@ export class AscApiError extends Error {
     constructor(
         public readonly statusCode: number,
         public readonly endpoint: string,
-        public readonly apiMessage: string
+        public readonly apiMessage: string,
+        public readonly retryAfterMs?: number
     ) {
         super(AscApiError.formatMessage(statusCode, apiMessage));
         this.name = 'AscApiError';
@@ -60,19 +61,19 @@ export class AppStoreConnectClient {
         });
     }
 
-    private async withRetry<T>(fn: () => Promise<T>): Promise<T> {
+    private async withRetry<T>(fn: () => Promise<T>, safe = false): Promise<T> {
         const delays = [1000, 2000, 4000];
         let attempt = 0;
         while (true) {
             try {
                 return await fn();
             } catch (error: any) {
-                if (attempt >= delays.length) { throw error; }
-                const isRetryable = error instanceof AscApiError ? error.statusCode >= 500 : true;
+                if (!safe || attempt >= delays.length) { throw error; }
+                const isRetryable = error instanceof AscApiError ? (error.statusCode >= 500 || error.statusCode === 429) : true;
                 if (!isRetryable) { throw error; }
 
                 logger.warn(`API request failed, retrying in ${delays[attempt]}ms... (Attempt ${attempt + 1}/${delays.length})`);
-                await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+                await new Promise(resolve => setTimeout(resolve, error.retryAfterMs ?? delays[attempt]));
                 attempt++;
             }
         }
@@ -103,30 +104,28 @@ export class AppStoreConnectClient {
      */
     private async fetchAllPages(path: string, limit?: number): Promise<any[]> {
         const items: any[] = [];
-        let nextCursor: string | null = null;
-        let totalFetched = 0;
-
-        while (true) {
-            const query: Record<string, string | number> = { limit: 50 }; // Page size
-            if (nextCursor) {
-                query.next = nextCursor;
-            }
-
-            const response = await this.get(path, query as Record<string, string>);
+        let nextPath: string | null = path;
+        let query: Record<string, string | number> | undefined = { limit: 50 };
+        const seen = new Set<string>();
+        while (nextPath && !seen.has(nextPath)) {
+            seen.add(nextPath);
+            const response: any = await this.get(nextPath, query);
             const pageItems = response?.data || [];
-            items.push(...pageItems);
-            totalFetched += pageItems.length;
-
-            // Check if we've reached the limit or if there are no more pages
-            if (limit && totalFetched >= limit) {
-                return items.slice(0, limit);
+            const included = response?.included || [];
+            items.push(...pageItems.map((item: any) => ({
+                ...item,
+                _included: included.filter((resource: any) => Object.values(item.relationships || {}).some((relationship: any) => relationship?.data?.id === resource.id && relationship?.data?.type === resource.type))
+            })));
+            if (limit && items.length >= limit) { return items.slice(0, limit); }
+            const next: string | undefined = response?.links?.next;
+            if (!next || !pageItems.length) { break; }
+            const url = new URL(next, BASE_URL + '/');
+            const base = new URL(BASE_URL);
+            if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname + '/')) {
+                throw new Error('Invalid App Store Connect pagination link');
             }
-
-            // Get cursor for next page
-            nextCursor = response?.meta?.paging?.next || null;
-            if (!nextCursor || pageItems.length === 0) {
-                break; // No more pages
-            }
+            nextPath = url.pathname.slice(base.pathname.length) + url.search;
+            query = undefined;
         }
 
         return items;
@@ -166,10 +165,11 @@ export class AppStoreConnectClient {
                 logger.response('GET', path, res.statusCode, Date.now() - t0);
                 if (res.statusCode >= 400) {
                     const body = await res.body.text();
-                    throw new AscApiError(res.statusCode, path, body);
+                    const retryAfter = Number(res.headers['retry-after']);
+                    throw new AscApiError(res.statusCode, path, body, Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 60_000) : undefined);
                 }
                 return await res.body.json();
-            })
+            }, true)
         );
     }
 
@@ -256,7 +256,7 @@ export class AppStoreConnectClient {
     // Supports pagination automatically for accounts with many builds
     async listBuildRuns(options: { workflowId: string; limit?: number }) {
         const limit = options.limit || 25;
-        const items = await this.fetchAllPages(`/ciWorkflows/${options.workflowId}/buildRuns`, limit);
+        const items = await this.fetchAllPages(`/ciWorkflows/${options.workflowId}/buildRuns?sort=-number&include=sourceBranchOrTag,pullRequest`, limit);
         return { data: items };
     }
 
@@ -281,8 +281,7 @@ export class AppStoreConnectClient {
 
         // Fetch builds from all products in parallel with pagination support
         const buildPromises = products.map((product: any) =>
-            this.fetchAllPages(`/ciProducts/${product.id}/buildRuns`, Math.ceil(limit / products.length) + 5)
-                .catch(() => []) // Ignore errors for individual products
+            this.fetchAllPages(`/ciProducts/${product.id}/buildRuns?sort=-number`, limit)
         );
 
         const results = await Promise.all(buildPromises);
@@ -345,6 +344,20 @@ export class AppStoreConnectClient {
         }
         const res = await this.post('/ciBuildRuns', payload);
         return res?.data;
+    }
+
+    async rebuildBuildRun(workflowId: string, buildRunId: string, clean = false): Promise<any> {
+        const response = await this.post('/ciBuildRuns', {
+            data: {
+                type: 'ciBuildRuns',
+                attributes: { clean },
+                relationships: {
+                    workflow: { data: { type: 'ciWorkflows', id: workflowId } },
+                    buildRun: { data: { type: 'ciBuildRuns', id: buildRunId } }
+                }
+            }
+        });
+        return response?.data;
     }
 
     // Xcode Cloud: cancel a build run
