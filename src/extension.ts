@@ -59,6 +59,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		workflowDetailsProvider?.clear();
 		configured = await client.hasCredentials();
 		if (!configured) {
+			statusGeneration++;
 			statusBarItem?.hide();
 			void vscode.window.showErrorMessage('Could not create an App Store Connect token. Check the key and issuer.');
 			return;
@@ -375,11 +376,14 @@ export async function activate(context: vscode.ExtensionContext) {
 	unifiedProvider?.refresh();
 }
 
+let statusGeneration = 0;
 async function updateStatusBar() {
+	const generation = ++statusGeneration;
 	if (!statusBarItem || !client) { return; }
 
 	try {
-		const runs = await client.listAllRecentBuilds({ limit: 5 });
+		const runs = buildMonitor?.activeCount ? undefined : await client.listAllRecentBuilds({ limit: 5 });
+		if (generation !== statusGeneration) { return; }
 		const data = runs?.data || [];
 
 		const running = buildMonitor?.activeCount || data.filter((r: any) => {
@@ -409,6 +413,8 @@ async function updateStatusBar() {
 
 		statusBarItem.show();
 	} catch {
+		if (generation !== statusGeneration) { return; }
+		statusBarItem.backgroundColor = undefined;
 		statusBarItem.text = '$(cloud) Xcode Cloud';
 		statusBarItem.show();
 	}

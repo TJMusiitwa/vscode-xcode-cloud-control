@@ -25,7 +25,7 @@ export function computeStatistics(timeline: any[]): { total: number; passed: num
             if (node.type === 'task') {
                 total++;
                 if (node.status === 'SUCCEEDED') { passed++; }
-                else if (node.status === 'FAILED') { failed++; }
+                else if (node.status === 'FAILED' || node.status === 'ERRORED') { failed++; }
                 else if (node.status === 'SKIPPED') { skipped++; }
             }
             if (node.children) {

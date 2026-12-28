@@ -9,13 +9,19 @@ export interface CloudIssue {
     issueType?: string;
 }
 
+// Share one lazy workspace scan across all issues in a build.
+function workspaceFiles() {
+    let files: Thenable<vscode.Uri[]> | undefined;
+    return () => files ??= vscode.workspace.findFiles('**/*', '**/{node_modules,.git}/**');
+}
+
 /** Resolve cloud paths only when they identify one unambiguous workspace file. */
-export async function resolveIssueFile(filePath: string): Promise<vscode.Uri | undefined> {
+export async function resolveIssueFile(filePath: string, files = workspaceFiles()): Promise<vscode.Uri | undefined> {
     const normalized = filePath.replace(/\\/g, '/');
     const parts = normalized.split('/').filter(part => part && part !== '.');
     if (parts.includes('..') || parts.length === 0) { return undefined; }
     const folders = vscode.workspace.workspaceFolders || [];
-    for (const folder of folders) {
+    for (const folder of folders.length === 1 ? folders : []) {
         if (!path.isAbsolute(filePath)) {
             const candidate = vscode.Uri.joinPath(folder.uri, ...parts);
             try {
@@ -24,9 +30,8 @@ export async function resolveIssueFile(filePath: string): Promise<vscode.Uri | u
             } catch { /* Try matching the cloud checkout path below. */ }
         }
     }
-    // Escape glob metacharacters by filtering candidate paths after searching by basename.
     const basename = parts[parts.length - 1];
-    const candidates = await vscode.workspace.findFiles('**/*', '**/{node_modules,.git}/**');
+    const candidates = await files();
     let matches = candidates.filter(uri => path.basename(uri.fsPath) === basename);
     for (let count = Math.min(parts.length, 8); count > 1; count--) {
         const suffix = '/' + parts.slice(-count).join('/');
@@ -45,12 +50,13 @@ export class BuildDiagnostics implements vscode.Disposable {
         const generation = ++this.generation;
         const actions = (await client.getBuildActions(buildRunId))?.data || [];
         const responses = await Promise.all(actions.map((action: any) => client.getIssues(action.id)));
+        const files = workspaceFiles();
         const grouped = new Map<string, { uri: vscode.Uri; diagnostics: vscode.Diagnostic[] }>();
         for (const response of responses) {
             for (const issue of response?.data || []) {
                 const attrs = issue.attributes || {};
                 if (!attrs.fileSource?.path) { continue; }
-                const uri = await resolveIssueFile(attrs.fileSource.path);
+                const uri = await resolveIssueFile(attrs.fileSource.path, files);
                 if (!uri) { continue; }
                 const line = Math.max(0, (attrs.fileSource.lineNumber || 1) - 1);
                 const diagnostic = new vscode.Diagnostic(

@@ -5,7 +5,7 @@ import * as fs from 'fs/promises';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
-import { request } from 'undici';
+import { requestArtifact } from '../buildLogFetcher';
 
 const execFile = promisify(cp.execFile);
 
@@ -34,8 +34,8 @@ export function parseBuildLogSections(log: any, prefix: string): any[] {
 export async function readResultBundle(downloadUrl: string, actionId: string): Promise<any[]> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xcode-cloud-result-'));
     try {
-        const response = await request(downloadUrl, { method: 'GET' });
-        if (response.statusCode >= 400) { throw new Error(`Artifact download failed (${response.statusCode})`); }
+        const response = await requestArtifact(downloadUrl);
+        if (response.statusCode >= 300) { response.body.destroy(); throw new Error(`Artifact download failed (${response.statusCode})`); }
         const zip = path.join(dir, 'result.zip');
         await pipeline(response.body, createWriteStream(zip));
         const listing = await execFile('/usr/bin/unzip', ['-Z', '-1', zip], { maxBuffer: 16 * 1024 * 1024 });
@@ -45,7 +45,7 @@ export async function readResultBundle(downloadUrl: string, actionId: string): P
         }
         const details = await execFile('/usr/bin/unzip', ['-Z', '-l', zip], { maxBuffer: 16 * 1024 * 1024 });
         if (details.stdout.split('\n').some(line => /^l[rwx-]{9}/.test(line))) { throw new Error('Result bundle contains symbolic links'); }
-        await execFile('/usr/bin/unzip', ['-qq', zip, '-d', dir], { maxBuffer: 1024 * 1024 });
+        await execFile('/usr/bin/unzip', ['-n', '-qq', zip, '-d', dir], { maxBuffer: 1024 * 1024 });
         const bundle = names.map(name => name.split('/').findIndex(part => part.endsWith('.xcresult')) >= 0 ? name.split('/').slice(0, name.split('/').findIndex(part => part.endsWith('.xcresult')) + 1).join('/') : '').find(Boolean);
         if (!bundle) { throw new Error('Archive contains no xcresult bundle'); }
         const output = await execFile('xcrun', ['xcresulttool', 'get', 'log', '--type', 'build', '--path', path.join(dir, bundle)], { maxBuffer: 64 * 1024 * 1024 });

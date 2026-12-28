@@ -30,7 +30,7 @@ export class BuildLogStream {
         const channel = this.channels.get(buildRunId);
         if (channel) {
             const time = new Date().toLocaleTimeString();
-            const icon = status.toUpperCase() === 'SUCCEEDED' ? '✓' : (status.toUpperCase() === 'FAILED' ? '✗' : 'ℹ');
+            const icon = status.toUpperCase() === 'SUCCEEDED' ? '✓' : (status.toUpperCase() === 'FAILED' || status.toUpperCase() === 'ERRORED' ? '✗' : 'ℹ');
             channel.appendLine(`${icon} [${time}] ${actionName.toUpperCase()} — ${status}`);
         }
     }

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { fetchActionLogs } from '../lib/buildLogFetcher';
+import { extractLogBundle, fetchActionLogs } from '../lib/buildLogFetcher';
 import { AppStoreConnectClient } from '../lib/appstoreconnect/client';
 
 class MockClient extends AppStoreConnectClient {
@@ -70,5 +70,13 @@ suite('buildLogFetcher - fetchActionLogs', () => {
         const client = new MockClient();
         client.getBuildActionArtifacts = async () => ({ data: [] });
         assert.deepStrictEqual(await fetchActionLogs(client, 'action-1'), []);
+    });
+});
+
+suite('Xcode Cloud log bundles', () => {
+    test('reads deflated and stored text while ignoring binary files', () => {
+        const zip = Buffer.from('UEsDBBQAAAAIANt7nF13o4ueCAAAAAYAAAAOAAAATG9ncy9idWlsZC5sb2dLS8zMSU0BAFBLAwQUAAAAAADbe5xdR93ceQIAAAACAAAACgAAAHN0ZG91dC50eHRva1BLAwQUAAAAAADbe5xdTkHU1gcAAAAHAAAACgAAAGJpbmFyeS5iaW5pZ25vcmVkUEsBAhQDFAAAAAgA23ucXXeji54IAAAABgAAAA4AAAAAAAAAAAAAAIABAAAAAExvZ3MvYnVpbGQubG9nUEsBAhQDFAAAAAAA23ucXUfd3HkCAAAAAgAAAAoAAAAAAAAAAAAAAIABNAAAAHN0ZG91dC50eHRQSwECFAMUAAAAAADbe5xdTkHU1gcAAAAHAAAACgAAAAAAAAAAAAAAgAFeAAAAYmluYXJ5LmJpblBLBQYAAAAAAwADAKwAAACNAAAAAAA=', 'base64');
+        assert.deepStrictEqual(extractLogBundle(zip), ['--- Logs/build.log ---\nfailed', '--- stdout.txt ---\nok']);
+        assert.throws(() => extractLogBundle(zip.subarray(0, 40)), /Invalid ZIP/);
     });
 });

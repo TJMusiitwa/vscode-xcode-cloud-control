@@ -34,6 +34,20 @@ export class WorkflowNode extends vscode.TreeItem {
     }
 }
 
+interface IssueCounts {
+    errors?: number;
+    warnings?: number;
+    analyzerWarnings?: number;
+    testFailures?: number;
+}
+
+function summarize(counts?: IssueCounts): string | undefined {
+    if (!counts) { return undefined; }
+    const warnings = (counts.warnings || 0) + (counts.analyzerWarnings || 0);
+    if (!counts.errors && !warnings && !counts.testFailures) { return undefined; }
+    return `${counts.errors || 0} errors, ${warnings} warnings, ${counts.testFailures || 0} test failures`;
+}
+
 export class BuildRunNode extends vscode.TreeItem {
     readonly nodeType = 'buildRun' as const;
 
@@ -46,13 +60,13 @@ export class BuildRunNode extends vscode.TreeItem {
         public readonly startedDate?: string,
         public readonly finishedDate?: string,
         public readonly appId?: string,
-        public readonly details?: { refId?: string; branch?: string; commit?: any; issueCounts?: any; startReason?: string; cancelReason?: string }
+        public readonly details?: { refId?: string; branch?: string; commit?: any; issueCounts?: IssueCounts; startReason?: string; cancelReason?: string }
     ) {
         super(`#${runNumber}`, vscode.TreeItemCollapsibleState.Collapsed);
 
         const isActive = ['PENDING', 'RUNNING'].includes(executionProgress.toUpperCase());
         this.contextValue = isActive ? 'buildRunActive' : 'buildRunComplete';
-        this.description = [formatStatus(this.executionProgress, this.completionStatus), details?.branch, details?.commit?.commitSha?.slice(0, 7), details?.issueCounts ? `${details.issueCounts.errors || 0} errors, ${details.issueCounts.warnings || 0} warnings, ${details.issueCounts.testFailures || 0} test failures` : undefined].filter(Boolean).join(' • ');
+        this.description = [formatStatus(this.executionProgress, this.completionStatus), details?.branch, details?.commit?.commitSha?.slice(0, 7), summarize(details?.issueCounts)].filter(Boolean).join(' • ');
         this.iconPath = getStatusIcon(this.executionProgress, this.completionStatus);
         this.tooltip = this.buildTooltip();
     }
@@ -88,7 +102,9 @@ export class BuildActionNode extends vscode.TreeItem {
         public readonly executionProgress: string,
         public readonly completionStatus: string,
         public readonly startedDate?: string,
-        public readonly finishedDate?: string
+        public readonly finishedDate?: string,
+        issueCounts?: IssueCounts,
+        required?: boolean
     ) {
         // All completed actions are collapsible to show issues; TEST actions also show test results
         const isTestAction = actionType.toUpperCase() === 'TEST';
@@ -100,7 +116,8 @@ export class BuildActionNode extends vscode.TreeItem {
         super(actionName, collapsibleState);
 
         this.contextValue = isTestAction ? 'buildActionTest' : 'buildAction';
-        this.description = formatStatus(this.executionProgress, this.completionStatus);
+        this.description = [formatStatus(this.executionProgress, this.completionStatus),
+            summarize(issueCounts), required === false ? 'Optional' : undefined].filter(Boolean).join(' • ');
         this.iconPath = getStatusIcon(this.executionProgress, this.completionStatus);
         this.tooltip = this.buildTooltip();
     }

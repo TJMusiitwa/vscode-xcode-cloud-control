@@ -157,3 +157,29 @@ suite('App Store Connect pagination and rebuild', () => {
         assert.strictEqual(payload.data.attributes.clean, true);
     });
 });
+
+suite('Build discovery and request safety', () => {
+    test('one failed product does not hide other products', async () => {
+        const client = new AppStoreConnectClient({} as any);
+        client.listProducts = async () => ({ data: [{ id: 'bad' }, { id: 'ok' }] });
+        client.get = async path => {
+            if (path.includes('/bad/')) { throw new Error('unavailable'); }
+            return { data: [{ id: 'run' }] };
+        };
+        assert.strictEqual((await client.listAllRecentBuilds()).data[0].id, 'run');
+    });
+
+    test('never replays a mutation after an ambiguous network failure', async () => {
+        const client = new AppStoreConnectClient({} as any);
+        let calls = 0;
+        (client as any).getHeaders = async () => { calls++; throw new Error('offline'); };
+        await assert.rejects(client.createBuildRun('workflow'), /offline/);
+        assert.strictEqual(calls, 1);
+    });
+
+    test('declines pagination outside the API origin', async () => {
+        const client = new AppStoreConnectClient({} as any);
+        client.get = async () => ({ data: [{ id: 'a' }], links: { next: 'https://example.com/v1/actions' } });
+        await assert.rejects(client.getBuildActions('b'), /pagination link/);
+    });
+});

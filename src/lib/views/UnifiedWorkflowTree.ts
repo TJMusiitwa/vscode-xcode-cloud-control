@@ -28,6 +28,9 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
         this._onDidChangeTreeData.fire(node);
     }
 
+    // Only workflow roots are revealed programmatically after triggering a build.
+    getParent(): undefined { return undefined; }
+
     getTreeItem(element: TreeNode): vscode.TreeItem {
         return element;
     }
@@ -183,13 +186,15 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 attrs.executionProgress || 'PENDING',
                 attrs.completionStatus || '',
                 attrs.startedDate,
-                attrs.finishedDate
+                attrs.finishedDate,
+                attrs.issueCounts,
+                attrs.isRequiredToPass
             );
         });
     }
 
     private async getTestResults(buildAction: BuildActionNode): Promise<TestResultNode[]> {
-        const response = await this.client.getTestResults(buildAction.actionId, { limit: 100 });
+        const response = await this.client.getTestResults(buildAction.actionId);
         const results = response?.data || [];
 
         if (results.length === 0) {
@@ -262,7 +267,7 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
 
     private async getIssues(buildAction: BuildActionNode): Promise<IssueNode[]> {
         try {
-            const response = await this.client.getIssues(buildAction.actionId, { limit: 100 });
+            const response = await this.client.getIssues(buildAction.actionId);
             const issues = response?.data || [];
 
             return issues.map((issue: any) => {
@@ -279,8 +284,7 @@ export class UnifiedWorkflowTreeDataProvider implements vscode.TreeDataProvider<
                 );
             });
         } catch {
-            // Return empty array on error - issues are optional
-            return [];
+            return [new IssueNode('issue-error', 'WARNING', 'Unable to load issues. Refresh to retry.')];
         }
     }
 }

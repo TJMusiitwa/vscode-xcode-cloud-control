@@ -25,6 +25,7 @@ export class BuildMonitor {
     private currentPollInterval = POLL_INTERVAL_MS_IDLE;
     private pollInFlight = false;
     private monitoring = false;
+    private disposed = false;
     private completedBuilds = new Set<string>();
 
     constructor(
@@ -116,7 +117,7 @@ export class BuildMonitor {
     }
 
     private async pollBuilds(): Promise<void> {
-        if (this.pollInFlight) { return; }
+        if (this.disposed || this.pollInFlight) { return; }
         this.pollInFlight = true;
         try {
             await this.discoverActiveBuilds();
@@ -134,6 +135,7 @@ export class BuildMonitor {
 
                     // Poll actions for log streaming
                     await this.pollActionsForLogs(buildId, tracked);
+                    if (this.disposed) { return; }
 
                     // Check if build has completed
                     if (progress.toUpperCase() === 'COMPLETE' && tracked.status !== 'COMPLETE') {
@@ -146,6 +148,7 @@ export class BuildMonitor {
                         // Update status
                         tracked.status = progress.toUpperCase();
                         tracked.state = state;
+                        this.onBuildUpdate?.();
                     }
                 } catch (err) {
                     if (err instanceof AscApiError && err.statusCode === 404) {
@@ -263,7 +266,8 @@ export class BuildMonitor {
 
     private async discoverActiveBuilds(): Promise<void> {
         try {
-            const response = await this.client.listAllRecentBuilds({ limit: 10 });
+            const response = await this.client.listAllRecentBuilds({ limit: 50, perProduct: true });
+            if (this.disposed) { return; }
             const builds = response?.data || [];
 
             for (const build of builds) {
@@ -335,6 +339,7 @@ export class BuildMonitor {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.stop();
         this.trackedBuilds.clear();
         this.buildLogStream.dispose();

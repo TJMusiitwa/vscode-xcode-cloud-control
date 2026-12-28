@@ -96,7 +96,7 @@ class TimelineNode extends vscode.TreeItem {
 
         let iconId = 'circle-outline';
         if (data.status === 'SUCCEEDED') { iconId = 'pass'; this.iconPath = new vscode.ThemeIcon(iconId, new vscode.ThemeColor('testing.iconPassed')); }
-        else if (data.status === 'FAILED') { iconId = 'error'; this.iconPath = new vscode.ThemeIcon(iconId, new vscode.ThemeColor('testing.iconFailed')); }
+        else if (data.status === 'FAILED' || data.status === 'ERRORED') { iconId = 'error'; this.iconPath = new vscode.ThemeIcon(iconId, new vscode.ThemeColor('testing.iconFailed')); }
         else if (data.status === 'SKIPPED') { iconId = 'debug-step-over'; this.iconPath = new vscode.ThemeIcon(iconId); }
         else { this.iconPath = new vscode.ThemeIcon(iconId); }
 

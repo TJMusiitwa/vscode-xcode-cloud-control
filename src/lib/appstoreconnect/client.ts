@@ -110,7 +110,7 @@ export class AppStoreConnectClient {
     private async fetchAllPages(path: string, limit?: number): Promise<any[]> {
         const items: any[] = [];
         let nextPath: string | null = path;
-        let query: Record<string, string | number> | undefined = { limit: 50 };
+        let query: Record<string, string | number> | undefined = { limit: Math.min(limit || 50, 50) };
         const seen = new Set<string>();
         while (nextPath && !seen.has(nextPath)) {
             seen.add(nextPath);
@@ -211,7 +211,7 @@ export class AppStoreConnectClient {
         if (options?.limit) {
             query['limit'] = String(options.limit);
         }
-        const data = await this.get('/ciProducts', query);
+        const data = await this.get('/ciProducts', { ...query, include: 'app' });
         this.setCache(cacheKey, data, 60_000); // 60s TTL
         return data;
     }
@@ -279,7 +279,7 @@ export class AppStoreConnectClient {
     }
 
     // Xcode Cloud: list all recent builds across all products
-    async listAllRecentBuilds(options?: { limit?: number }): Promise<any> {
+    async listAllRecentBuilds(options?: { limit?: number; perProduct?: boolean }): Promise<any> {
         const limit = options?.limit || 10;
         const productsResponse = await this.listProducts({ limit: 50 });
         const products = productsResponse?.data || [];
@@ -293,7 +293,13 @@ export class AppStoreConnectClient {
             this.fetchAllPages(`/ciProducts/${product.id}/buildRuns?sort=-number`, limit)
         );
 
-        const results = await Promise.all(buildPromises);
+        const settled = await Promise.allSettled(buildPromises);
+        const results: any[][] = [];
+        for (const result of settled) {
+            if (result.status === 'fulfilled') { results.push(result.value); }
+            else { logger.warn('Could not load recent builds for a product.'); }
+        }
+        if (!results.length && settled[0].status === 'rejected') { throw settled[0].reason; }
 
         // Combine and sort by startedDate (most recent first)
         const allBuilds = results
@@ -303,7 +309,7 @@ export class AppStoreConnectClient {
                 const dateB = b?.attributes?.startedDate || b?.attributes?.createdDate || '';
                 return dateB.localeCompare(dateA);
             })
-            .slice(0, limit);
+            .slice(0, options?.perProduct ? undefined : limit);
 
         return { data: allBuilds };
     }
@@ -371,12 +377,12 @@ export class AppStoreConnectClient {
 
     // Xcode Cloud: get build actions (for logs)
     async getBuildActions(buildRunId: string) {
-        return this.get(`/ciBuildRuns/${buildRunId}/actions`);
+        return { data: await this.fetchAllPages(`/ciBuildRuns/${buildRunId}/actions`) };
     }
 
     // Xcode Cloud: get build action artifacts (logs)
     async getBuildActionArtifacts(actionId: string) {
-        return this.get(`/ciBuildActions/${actionId}/artifacts`);
+        return { data: await this.fetchAllPages(`/ciBuildActions/${actionId}/artifacts`) };
     }
 
     // Xcode Cloud: get artifact download URL
@@ -402,7 +408,7 @@ export class AppStoreConnectClient {
     // Xcode Cloud: get test results for a test action
     // Automatically paginated for actions with many tests
     async getTestResults(actionId: string, options?: { limit?: number }) {
-        const limit = options?.limit || 100;
+        const limit = options?.limit;
         const items = await this.fetchAllPages(`/ciBuildActions/${actionId}/testResults`, limit);
         return { data: items };
     }
@@ -410,7 +416,7 @@ export class AppStoreConnectClient {
     // Xcode Cloud: get issues for a build action
     // Automatically paginated for actions with many issues
     async getIssues(actionId: string, options?: { limit?: number }) {
-        const limit = options?.limit || 100;
+        const limit = options?.limit;
         const items = await this.fetchAllPages(`/ciBuildActions/${actionId}/issues`, limit);
         return { data: items };
     }
