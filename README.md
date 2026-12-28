@@ -86,9 +86,30 @@ Your credentials are stored securely using VS Code's **Secret Storage** (OS keyc
 4. Select a completed run to inspect the timeline. On macOS with Xcode, the extension downloads available result bundles and reads build sections with `xcresulttool`. Where details are unavailable, the timeline shows the actions Apple reported.
 5. Right-click a run and choose **View Build Logs**. Logs arrive after actions finish. The viewer extracts text and log files from ZIP bundles with a 32 MiB limit on both the download and extracted content. Use **Browse Build Artifacts** to select and save an original artifact, including larger archives and result bundles.
 
+### Comparing builds and tracking reliability
+
+Right-click a **workflow** in the Workflows view.
+
+- **Show Build Trends** opens a Markdown report for the latest 50 runs. It shows queue and execution times, and compares equally sized groups of up to ten completed runs when at least four are available. Success rates include canceled and skipped completions in the denominator.
+- **Find Flaky Tests** checks completed runs among the latest 20. It groups pass and failure evidence by action, test, device and OS. Look for both outcomes on the same commit. Results with missing device details share an unknown group and need closer inspection. The report flags failed requests and caps of 20 test actions per run and 500 results per action.
+
+Right-click a **completed build** and choose **Compare Build Failures**. Pick another completed run from the same workflow as the baseline. The report groups errors and test failures into new, resolved and recurring entries. Changes to issue messages, line numbers or destinations can change the match. An absent failure may also mean the test did not run.
+
+### TestFlight monitoring
+
+Choose **Show TestFlight Status** on a completed build to inspect linked uploads. Processing, internal testing and external testing each have a separate state. These states do not establish access for any individual tester.
+
+By default, successful runs observed during the session start TestFlight monitoring. The extension checks immediately and every minute for up to ten runs. It waits up to 30 minutes for a linked upload and tracks linked builds for up to six hours from the start of monitoring. It reports state changes and uploads first seen past processing. Closing the extension host or changing credentials clears the watch list. Disable automatic checks with `xcodecloud.monitorTestFlight`. Manual inspection remains available.
+
+### Optional webhook updates
+
+Polling works on its own. To receive earlier updates, host the [webhook relay](tools/webhook-relay/README.md) and configure Xcode Cloud to send it build events. In the Command Palette, run **Xcode Cloud: Configure Webhook Relay** and enter the HTTPS event stream URL and subscriber token. VS Code stores both in SecretStorage. Keep the inbound webhook secret on the relay and in Xcode Cloud.
+
+Use **Xcode Cloud: Check Webhook Status** to check connectivity. **Xcode Cloud: Disable Webhook Relay** disconnects the stream and deletes the saved relay configuration. Events only trigger an API refresh. Regular polling continues during outages.
+
 ### Monitoring and performance
 
-- The monitor checks up to 50 recent runs per product across up to 50 products, including while other builds are active. Short runs that finish between polls can be missed.
+- The monitor checks up to 50 recent runs per product across up to 50 products, including while other builds are active. The monitor also checks for completed runs with a finish time after the session started. Runs outside this window of recent results can be missed.
 - Active polling runs every 15 seconds. The idle interval defaults to 30 seconds. A new poll waits for the previous one to finish.
 - The API client follows pagination links for actions, artifacts, issues and test results. It retries rate-limited and transient reads with backoff. If a build request fails, check recent runs before retrying manually.
 
@@ -136,6 +157,7 @@ This extension utilizes the [App Store Connect API v1](https://developer.apple.c
 - `POST /v1/ciBuildRuns` - Trigger or rebuild.
 - `GET /v1/ciBuildRuns/{id}` - Track an individual run.
 - `GET /v1/ciWorkflows/{id}/buildRuns` and `GET /v1/ciProducts/{id}/buildRuns` - Recent build history.
+- `GET /v1/ciBuildRuns/{id}/builds?include=buildBetaDetail` - Linked uploads and TestFlight states.
 - `GET /v1/ciBuildRuns/{id}/actions` - Action/step monitoring.
 - `GET /v1/ciBuildActions/{id}/artifacts` & `/v1/ciArtifacts/{id}` - Log/artifact download.
 - `GET /v1/ciBuildActions/{id}/testResults` - Individual test result analysis.

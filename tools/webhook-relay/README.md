@@ -8,6 +8,6 @@ Place a TLS reverse proxy in front of the relay. Disable buffering and response 
 
 Configure the Xcode Cloud webhook URL as `https://your-host/hook/<XCODE_CLOUD_HOOK_SECRET>`. The webhook path is a bearer secret, so keep it private and rotate it if exposed. Apple's Xcode Cloud webhook configuration does not provide the App Store Connect API webhook signing setup. Treat a received event as an untrusted refresh hint.
 
-Set the extension's relay URL to `https://your-host/events` and provide the event token through the extension's credential command. SSE uses `Authorization: Bearer <XCODE_CLOUD_EVENT_TOKEN>`. The token and webhook secret must be different. The relay sends `event: refresh` and `data: refresh`, plus heartbeat comments every 15 seconds. Polling continues as a fallback. Reconnects do not replay missed events.
+Run **Xcode Cloud: Configure Webhook Relay** in VS Code and enter `https://your-host/events` followed by `XCODE_CLOUD_EVENT_TOKEN`'s value. SSE uses `Authorization: Bearer <XCODE_CLOUD_EVENT_TOKEN>`. The token and webhook secret must be different. The relay sends `event: refresh` and `data: refresh`, plus heartbeat comments every 15 seconds. Polling continues as a fallback. Reconnects do not replay missed events.
 
 Run the relay tests with `node --test tools/webhook-relay/relay.test.cjs`.
