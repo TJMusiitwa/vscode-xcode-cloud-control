@@ -17,7 +17,7 @@ A Visual Studio Code extension to **manage, monitor, and trigger Xcode Cloud bui
 
 ### 🔨 Build Monitoring & Analysis
 - **Unified Tree View**: Hierarchical view (Workflows → Build Runs → Build Actions → Test Results/Issues).
-- **Real-time Build Status**: Automatic polling with instant desktop notifications for build completions, failures, or cancellations.
+- **Real-time Build Status**: Automatic polling with desktop notifications for build completions, failures, or cancellations.
 - **Live Action Tracking**: See build actions transition from PENDING → RUNNING → COMPLETE with animated status icons.
 - **Issue Reporting**: Drill down into any build action to see identified issues, including `ANALYZER_WARNING`, `ERROR`, `TEST_FAILURE`, and `WARNING`.
 - **Test Results Integration**: Drill down into specific test actions to see individual test class results (Passed, Failed, Skipped) with failure messages and durations.
@@ -30,15 +30,14 @@ A Visual Studio Code extension to **manage, monitor, and trigger Xcode Cloud bui
 - **Build Timeline**: Visualize the hierarchical breakdown of build phases, tasks, and test results on completed runs.
 - **Detailed Phase/Task Breakdown** (macOS + Xcode only): Automatically parses `.xcresult` bundles for detailed phase-level timing and task execution details using `xcresulttool`.
 - **Cross-Platform Fallback**: On Windows/Linux, timeline shows API-level actions with graceful fallback to ensure consistent UX across platforms.
-- **Log Download & Caching**: Download full build action logs and cache them for instant re-opening on subsequent clicks.
+- **Log Download & Caching**: Read action logs in a per-run Output channel. Reopen the channel during the same session or retry unavailable logs.
 
 ### 🎛️ Quick Actions & Keyboard Shortcuts
 - **Trigger Build**: Start new builds, picking a branch/tag or any open pull request as the target.
   - **Keyboard**: `Shift+Enter` (when a workflow is selected)
   - **Context Menu**: Right-click a workflow → "Trigger Build"
-- **Cancel Build**: Attempts to stop a running build.
-  - **Keyboard**: `Shift+Backspace` (when an active build is selected)
-  - ⚠️ Apple's App Store Connect API does not currently document a cancel/stop endpoint for Xcode Cloud build runs. This command will report an error rather than silently no-op — cancel from the App Store Connect or Xcode Cloud UI if it fails.
+- **Open App Store Connect to Cancel Build** opens Apple’s site with `Shift+Backspace`. Complete the cancellation there.
+- **Rebuild** and **Clean Rebuild** request another run of the selected completed build. **Build Latest Revision of This Ref** uses its Git reference instead. Confirm the intended action before starting a run.
 - **Load Timeline**: View detailed breakdown of a completed build.
   - **Keyboard**: `Ctrl+Shift+L` / `Cmd+Shift+L` (when a completed build is selected)
   - **Auto-triggers**: Automatically loads when you click a completed build run
@@ -79,21 +78,19 @@ Your credentials are stored securely using VS Code's **Secret Storage** (OS keyc
 4. Each completed action automatically appends its logs to the **Output Channel** (e.g., `Xcode Cloud: Build #42`).
 5. Expand a completed action to see **Issues** (Errors, Warnings, Analyzer results) and **Test Results** (for TEST actions).
 
-### Viewing Build Logs & Timeline
+### Investigating a failed build
 
-1. **Automatic Log Streaming**: When you trigger a build, the log Output Channel opens automatically and streams action completion logs in real-time.
-2. **Timeline Inspection**: Click on any **completed build run** — the timeline automatically loads in the **Build Timeline** panel with:
-   - **macOS + Xcode**: Full phase-level breakdown of each action (Compile Sources, Link Binary, Run Tests, etc.)
-   - **Windows/Linux**: API-level action summary (detailed phases unavailable without Xcode)
-3. **Manual Log View**: Right-click a finished build action → "View Build Logs" to download and inspect the full log archive.
+1. Use the filter icon in **Workflows** to enter an exact branch or tag name. Clear the input to show all recent runs. Each workflow shows up to 25 recent runs before filtering.
+2. Check the commit SHA and issue counts. Expand a test with mixed results to compare devices, OS versions, durations and outcomes.
+3. Click an issue to navigate to its source line. Right-click a run and choose **Show Build Issues in Problems** to load matching diagnostics. The local checkout may differ from the build commit. Unresolved paths stay in the tree. Run **Xcode Cloud: Clear Build Problems** to remove the diagnostics.
+4. Select a completed run to inspect the timeline. On macOS with Xcode, the extension downloads available result bundles and reads build sections with `xcresulttool`. Where details are unavailable, the timeline shows the actions Apple reported.
+5. Right-click a run and choose **View Build Logs**. Logs arrive after actions finish. The viewer extracts text and log files from ZIP bundles with a 32 MiB limit on both the download and extracted content. Use **Browse Build Artifacts** to select and save an original artifact, including larger archives and result bundles.
 
-### Performance & Scalability
+### Monitoring and performance
 
-The extension handles large accounts gracefully:
-- **Pagination**: Automatically fetches all workflows and build runs, even for accounts with 100+ items per product.
-- **Rate Limiting**: Serial request queue prevents rate limit errors (429) when polling multiple active builds.
-- **Caching**: Frequently-accessed data (products, workflows, versions) cached for 30-60 seconds to reduce API calls.
-- **Adaptive Polling**: Polling interval increases from 15s (active builds) to 30s (idle) to balance responsiveness and API usage.
+- The monitor checks up to 50 recent runs per product across up to 50 products, including while other builds are active. Short runs that finish between polls can be missed.
+- Active polling runs every 15 seconds. The idle interval defaults to 30 seconds. A new poll waits for the previous one to finish.
+- The API client follows pagination links for actions, artifacts, issues and test results. It retries rate-limited and transient reads with backoff. If a build request fails, check recent runs before retrying manually.
 
 ## ⚙️ Commands
 
@@ -104,7 +101,7 @@ The extension handles large accounts gracefully:
 | `Xcode Cloud: Edit Workflow` | — | Modify an existing workflow configuration |
 | `Xcode Cloud: Delete Workflow` | — | Permanently remove a workflow |
 | `Xcode Cloud: Trigger Build` | `Shift+Enter` | Start a new build with branch/tag/PR selection |
-| `Xcode Cloud: Cancel Build` | `Shift+Backspace` | Stop an active build run |
+| `Xcode Cloud: Open App Store Connect to Cancel Build` | `Shift+Backspace` | Open Apple’s site for manual cancellation |
 | `Xcode Cloud: Load Build Timeline` | `Ctrl+Shift+L` / `Cmd+Shift+L` | View detailed phase/task breakdown for a completed build |
 | `Xcode Cloud: View Build Logs` | — | Download and display full build action logs |
 | `Xcode Cloud: View Workflow Details` | — | Show metadata in the details panel |
@@ -126,9 +123,9 @@ Configure extension behavior via VS Code Settings (`Cmd/Ctrl+,` → search "Xcod
 
 - **Encryption**: Credentials are stored using VS Code's **Secret Storage** (OS-level keychain on macOS/Linux/Windows).
 - **Local Generation**: API Tokens (JWT) are signed locally using the `jose` library — **your private key never leaves your machine**.
-- **Zero Privacy Leak**: All communication stays strictly between your machine and Apple's API servers (`api.appstoreconnect.apple.com`).
 - **No Telemetry**: This extension does not collect or send any telemetry or usage data.
-- **No Code Execution**: Build logs and timeline data are parsed locally — no external scripts or services are invoked.
+
+Artifact downloads use URLs provided by Apple. Detailed timeline extraction uses local macOS tools and temporary storage.
 
 ## 📝 API Reference
 
@@ -136,8 +133,9 @@ This extension utilizes the [App Store Connect API v1](https://developer.apple.c
 
 - `GET /v1/ciProducts` - Product discovery.
 - `GET/POST/PATCH/DELETE /v1/ciWorkflows` - Full workflow CRUD.
-- `GET/POST /v1/ciBuildRuns` - Build history, tracking, and triggering.
-- `DELETE /v1/ciBuildRuns/{id}` - Attempted build cancellation (undocumented by Apple; not guaranteed to succeed — see Cancel Build above).
+- `POST /v1/ciBuildRuns` - Trigger or rebuild.
+- `GET /v1/ciBuildRuns/{id}` - Track an individual run.
+- `GET /v1/ciWorkflows/{id}/buildRuns` and `GET /v1/ciProducts/{id}/buildRuns` - Recent build history.
 - `GET /v1/ciBuildRuns/{id}/actions` - Action/step monitoring.
 - `GET /v1/ciBuildActions/{id}/artifacts` & `/v1/ciArtifacts/{id}` - Log/artifact download.
 - `GET /v1/ciBuildActions/{id}/testResults` - Individual test result analysis.
