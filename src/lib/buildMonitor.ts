@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { AppStoreConnectClient } from './appstoreconnect/client';
+import { fetchActionLogs } from './buildLogFetcher';
 import { BuildLogStream } from './buildLogStream';
 import { POLL_INTERVAL_MS_ACTIVE, POLL_INTERVAL_MS_IDLE } from './constants';
 import { logger } from './logger';
@@ -18,9 +19,13 @@ interface TrackedBuild {
  */
 export class BuildMonitor {
     private trackedBuilds: Map<string, TrackedBuild> = new Map();
+    private viewedHistoricalBuilds: Set<string> = new Set();
     private pollingInterval: NodeJS.Timeout | null = null;
     private buildLogStream = new BuildLogStream();
     private currentPollInterval = POLL_INTERVAL_MS_IDLE;
+    private pollInFlight = false;
+    private monitoring = false;
+    private completedBuilds = new Set<string>();
 
     constructor(
         private client: AppStoreConnectClient,
@@ -41,10 +46,11 @@ export class BuildMonitor {
     }
 
     private updatePollingInterval(): void {
+        if (!this.monitoring) { return; }
         const desiredInterval = this.getAdaptiveInterval();
         if (this.currentPollInterval !== desiredInterval || !this.pollingInterval) {
             this.currentPollInterval = desiredInterval;
-            this.stop();
+            if (this.pollingInterval) { clearInterval(this.pollingInterval); }
             this.pollingInterval = setInterval(() => {
                 this.pollBuilds();
             }, this.currentPollInterval);
@@ -55,6 +61,7 @@ export class BuildMonitor {
      * Start monitoring builds
      */
     start(): void {
+        this.monitoring = true;
         this.updatePollingInterval();
         this.pollBuilds();
     }
@@ -73,6 +80,7 @@ export class BuildMonitor {
      * Stop monitoring builds
      */
     stop(): void {
+        this.monitoring = false;
         if (this.pollingInterval) {
             clearInterval(this.pollingInterval);
             this.pollingInterval = null;
@@ -105,10 +113,10 @@ export class BuildMonitor {
     }
 
     private async pollBuilds(): Promise<void> {
-        if (this.trackedBuilds.size === 0) {
-            // Also check for any in-progress builds we should pick up
+        if (this.pollInFlight) { return; }
+        this.pollInFlight = true;
+        try {
             await this.discoverActiveBuilds();
-        }
 
         for (const [buildId, tracked] of this.trackedBuilds) {
             try {
@@ -129,6 +137,7 @@ export class BuildMonitor {
                     this.notifyBuildComplete(buildId, workflowName, state);
                     this.buildLogStream.closeBuild(buildId);
                     this.trackedBuilds.delete(buildId);
+                    this.completedBuilds.add(buildId);
                     this.onBuildUpdate?.();
                 } else if (progress.toUpperCase() !== tracked.status) {
                     // Update status
@@ -143,6 +152,9 @@ export class BuildMonitor {
 
         // Polling loop might change active vs idle status
         this.updatePollingInterval();
+        } finally {
+            this.pollInFlight = false;
+        }
     }
 
     private async pollActionsForLogs(buildId: string, tracked: TrackedBuild): Promise<void> {
@@ -196,33 +208,57 @@ export class BuildMonitor {
     }
 
     private async fetchAndAppendActionLogs(buildId: string, actionId: string): Promise<void> {
+        const logs = await fetchActionLogs(this.client, actionId);
+        for (const log of logs) {
+            this.buildLogStream.appendActionLogs(buildId, log);
+        }
+    }
+
+    /**
+     * Opens (or focuses) the log output channel for a build and, the first time it's
+     * requested, backfills it with every action's logs. Used for builds that aren't
+     * actively being polled (already completed, or from before this VS Code session).
+     */
+    async viewBuildLogs(buildId: string, runNumber: number | string, workflowName: string): Promise<void> {
+        const channel = this.buildLogStream.openForBuild(buildId, runNumber, workflowName);
+        channel.show(true);
+
+        if (this.trackedBuilds.has(buildId) || this.viewedHistoricalBuilds.has(buildId)) {
+            return;
+        }
+        this.viewedHistoricalBuilds.add(buildId);
+
         try {
-            const artifactsResp = await this.client.getBuildActionArtifacts(actionId);
-            const artifacts = artifactsResp?.data || [];
+            let allLogsAvailable = true;
+            const actionsResp = await this.client.getBuildActions(buildId);
+            const actions = actionsResp?.data || [];
 
-            // Find log artifacts
-            const logArtifacts = artifacts.filter((a: any) => {
-                const fileType = a?.attributes?.fileType || '';
-                const name = a?.attributes?.fileName || '';
-                return fileType.toLowerCase() === 'log' || name.toLowerCase().includes('log');
-            });
+            if (actions.length === 0) {
+                this.buildLogStream.appendActionLogs(buildId, '(No build actions found for this build.)');
+                this.viewedHistoricalBuilds.delete(buildId);
+                return;
+            }
 
-            for (const artifact of logArtifacts) {
-                try {
-                    const artifactDetails = await this.client.getArtifact(artifact.id);
-                    const downloadUrl = artifactDetails?.data?.attributes?.downloadUrl || artifactDetails?.data?.attributes?.fileUrl;
-                    if (downloadUrl) {
-                        const downloaded = await this.client.downloadArtifactContent(downloadUrl);
-                        if (downloaded) {
-                            this.buildLogStream.appendActionLogs(buildId, downloaded);
-                        }
+            for (const action of actions) {
+                const attrs = action?.attributes || {};
+                const name = attrs.name || 'Unknown Action';
+                const status = (attrs.completionStatus || attrs.executionProgress || 'UNKNOWN').toUpperCase();
+
+                this.buildLogStream.appendActionComplete(buildId, name, status);
+                const logs = await fetchActionLogs(this.client, action.id);
+                if (logs.length === 0) {
+                    allLogsAvailable = false;
+                    this.buildLogStream.appendActionLogs(buildId, '(No log artifacts available for this action.)');
+                } else {
+                    for (const log of logs) {
+                        this.buildLogStream.appendActionLogs(buildId, log);
                     }
-                } catch (e) {
-                    logger.warn(`Failed to download log artifact ${artifact.id} for action ${actionId}`);
                 }
             }
-        } catch (err) {
-            logger.warn(`Failed to fetch action artifacts for action ${actionId}: ${err}`);
+            if (!allLogsAvailable) { this.viewedHistoricalBuilds.delete(buildId); }
+        } catch (err: any) {
+            this.viewedHistoricalBuilds.delete(buildId);
+            this.buildLogStream.appendActionLogs(buildId, `Failed to load build logs: ${err?.message || String(err)}`);
         }
     }
 
@@ -237,7 +273,7 @@ export class BuildMonitor {
 
                 // Track builds that are in progress
                 if (id && (progress === 'PENDING' || progress === 'RUNNING')) {
-                    if (!this.trackedBuilds.has(id)) {
+                    if (!this.trackedBuilds.has(id) && !this.completedBuilds.has(id)) {
                         const runNumber = build?.attributes?.number;
                         const workflowName = `Build #${runNumber || id.slice(-6)}`;
                         this.trackedBuilds.set(id, {
@@ -274,16 +310,16 @@ export class BuildMonitor {
                 'View Builds'
             ).then(choice => {
                 if (choice === 'View Builds') {
-                    vscode.commands.executeCommand('xcodecloudBuildRuns.focus');
+                    vscode.commands.executeCommand('xcodecloudWorkflowRuns.focus');
                 }
             });
-        } else if (normalizedState === 'FAILED' || normalizedState === 'ERROR') {
+        } else if (normalizedState === 'FAILED' || normalizedState === 'ERROR' || normalizedState === 'ERRORED') {
             vscode.window.showErrorMessage(
                 `❌ Build failed: ${workflowName}`,
                 'View Builds'
             ).then(choice => {
                 if (choice === 'View Builds') {
-                    vscode.commands.executeCommand('xcodecloudBuildRuns.focus');
+                    vscode.commands.executeCommand('xcodecloudWorkflowRuns.focus');
                 }
             });
         } else if (normalizedState === 'CANCELED' || normalizedState === 'CANCELLED') {

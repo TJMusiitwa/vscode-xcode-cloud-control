@@ -38,6 +38,19 @@ suite('BuildMonitor Tests', () => {
         assert.strictEqual((monitor as any).trackedBuilds.size, 0);
     });
 
+
+    test('discovers another active build while tracking one', async () => {
+        const client = new MockClient();
+        client.listAllRecentBuilds = async () => ({ data: [{ id: 'second', attributes: { executionProgress: 'RUNNING' } }] });
+        client.get = async () => ({ data: { attributes: { executionProgress: 'RUNNING' } } });
+        client.getBuildActions = async () => ({ data: [] });
+        const monitor = new BuildMonitor(client);
+        monitor.trackBuild('first', 'First');
+        await (monitor as any).pollBuilds();
+        assert.ok((monitor as any).trackedBuilds.has('second'));
+        monitor.dispose();
+    });
+
     test('discoverActiveBuilds adds running builds to tracked map', async () => {
         const client = new MockClient();
         // Mock listAllRecentBuilds
@@ -59,5 +72,71 @@ suite('BuildMonitor Tests', () => {
         assert.ok(tracked.has('running-1'));
         assert.ok(tracked.has('pending-1'));
         assert.ok(!tracked.has('complete-1'));
+    });
+});
+
+suite('BuildMonitor - viewBuildLogs', () => {
+    test('backfills logs for every action of a build not currently tracked', async () => {
+        const client = new MockClient();
+        let getBuildActionsCalls = 0;
+        client.getBuildActions = async () => {
+            getBuildActionsCalls++;
+            return {
+                data: [
+                    { id: 'action-1', attributes: { name: 'Build', completionStatus: 'SUCCEEDED' } },
+                    { id: 'action-2', attributes: { name: 'Test', completionStatus: 'FAILED' } }
+                ]
+            };
+        };
+        client.getBuildActionArtifacts = async (actionId: string) => ({
+            data: [{ id: `artifact-${actionId}`, attributes: { fileType: 'log', fileName: 'build.log' } }]
+        });
+        client.getArtifact = async () => ({ data: { attributes: { downloadUrl: 'https://example.com/log' } } });
+        client.downloadArtifactContent = async () => 'log body';
+
+        const monitor = new BuildMonitor(client);
+        await monitor.viewBuildLogs('build-1', 42, 'Build #42');
+
+        assert.strictEqual(getBuildActionsCalls, 1);
+        assert.ok((monitor as any).viewedHistoricalBuilds.has('build-1'));
+    });
+
+    test('retries when actions are not available', async () => {
+        const client = new MockClient();
+        let getBuildActionsCalls = 0;
+        client.getBuildActions = async () => {
+            getBuildActionsCalls++;
+            return { data: [] };
+        };
+
+        const monitor = new BuildMonitor(client);
+        await monitor.viewBuildLogs('build-1', 1, 'Build #1');
+        await monitor.viewBuildLogs('build-1', 1, 'Build #1');
+
+        assert.strictEqual(getBuildActionsCalls, 2);
+    });
+
+    test('does not fetch actions for a build that is already being live-tracked', async () => {
+        const client = new MockClient();
+        let getBuildActionsCalls = 0;
+        client.getBuildActions = async () => {
+            getBuildActionsCalls++;
+            return { data: [] };
+        };
+
+        const monitor = new BuildMonitor(client);
+        monitor.trackBuild('build-1', 'Build #1');
+        await monitor.viewBuildLogs('build-1', 1, 'Build #1');
+
+        assert.strictEqual(getBuildActionsCalls, 0);
+    });
+
+    test('handles a getBuildActions failure without throwing', async () => {
+        const client = new MockClient();
+        client.getBuildActions = async () => { throw new Error('network error'); };
+
+        const monitor = new BuildMonitor(client);
+        await assert.doesNotReject(() => monitor.viewBuildLogs('build-1', 1, 'Build #1'));
+        assert.ok(!(monitor as any).viewedHistoricalBuilds.has('build-1'));
     });
 });

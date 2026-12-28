@@ -20,7 +20,7 @@ export function formatStatus(progress: string, completionStatus: string): string
     if (progress === 'PENDING') { return 'Pending'; }
     if (progress === 'RUNNING') { return 'Running'; }
     if (completionStatus === 'SUCCEEDED') { return 'Succeeded'; }
-    if (completionStatus === 'FAILED') { return 'Failed'; }
+    if ((completionStatus === 'FAILED' || completionStatus === 'ERRORED')) { return 'Failed'; }
     if (completionStatus === 'CANCELED') { return 'Canceled'; }
     if (completionStatus === 'SKIPPED') { return 'Skipped'; }
     return completionStatus || progress || 'Unknown';
@@ -30,7 +30,7 @@ export function getStatusIcon(progress: string, completionStatus: string): vscod
     if (progress === 'PENDING') { return new vscode.ThemeIcon('clock'); }
     if (progress === 'RUNNING') { return new vscode.ThemeIcon('sync~spin'); }
     if (completionStatus === 'SUCCEEDED') { return new vscode.ThemeIcon('check', new vscode.ThemeColor('testing.iconPassed')); }
-    if (completionStatus === 'FAILED') { return new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed')); }
+    if ((completionStatus === 'FAILED' || completionStatus === 'ERRORED')) { return new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed')); }
     if (completionStatus === 'CANCELED') { return new vscode.ThemeIcon('stop'); }
     if (completionStatus === 'SKIPPED') { return new vscode.ThemeIcon('debug-step-over'); }
     return new vscode.ThemeIcon('question');

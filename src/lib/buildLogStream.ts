@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 export class BuildLogStream {
     private channels = new Map<string, vscode.OutputChannel>();
 
-    openForBuild(buildRunId: string, runNumber: number, workflowName: string): vscode.OutputChannel {
+    openForBuild(buildRunId: string, runNumber: number | string, workflowName: string): vscode.OutputChannel {
         let channel = this.channels.get(buildRunId);
         if (!channel) {
             channel = vscode.window.createOutputChannel(`Xcode Cloud: Build #${runNumber}`);
